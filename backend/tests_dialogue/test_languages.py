@@ -24,6 +24,8 @@ def test_every_language_needs_a_voice_bound_signoff(tmp_path, monkeypatch):
     (tmp_path / "s.json").write_text('{"hi": {"by": "a,b", "date": "2026-12-01", "voice": "hi-IN-Old"}}')
     assert not L.sellable("hi") and "current voice" in L.status("hi")["why"]
     (tmp_path / "s.json").write_text('{"hi": {"by": "a,b", "date": "2026-12-01", "voice": "%s"}}' % L.get("hi").chirp_voice())
+    assert not L.sellable("hi")                       # hosted voice is Sarvam now: a Chirp sign-off is not enough
+    (tmp_path / "s.json").write_text('{"hi": {"by": "a,b", "date": "2026-12-01", "voice": "%s"}}' % L.hosted_voice(L.get("hi")))
     assert L.sellable("hi")
 
 

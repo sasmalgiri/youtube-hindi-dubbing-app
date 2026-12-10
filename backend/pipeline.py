@@ -1249,6 +1249,7 @@ class PipelineConfig:
     enable_manual_review: bool = False
     # WhisperX forced alignment: refine word-level timestamps after transcription
     use_whisperx: bool = True
+    cloud_only: bool = False      # hosted: Groq Whisper -> OpenAI/Groq -> Sarvam/Google only; failures fail the job (cloud_stack.py)
     # When WhisperX is unavailable or produces an unhealthy alignment ("not
     # proper"), re-transcribe locally on the GPU with faster-whisper to get
     # native word-level timestamps instead of dropping to coarse segment timing.
@@ -4467,6 +4468,23 @@ class Pipeline:
             self._report("transcribe", 0.95, f"ASR cache hit — {len(cached)} segments (skipping transcription)")
             return cached
 
+        # Hosted cloud-only: Groq Whisper is the only transcriber. A failure
+        # fails the job (time returned) instead of running Whisper on a GPU.
+        if getattr(self.cfg, "cloud_only", False):
+            groq_key = get_groq_key()
+            if not groq_key:
+                raise RuntimeError("Transcription is not configured (GROQ_API_KEY missing)")
+            self._report("transcribe", 0.1, "Transcribing (Groq Whisper)...")
+            try:
+                segments = self._transcribe_groq(wav_path, groq_key)
+            except Exception as e:
+                raise RuntimeError(f"Transcription failed (Groq Whisper): {str(e)[:200]}") from e
+            if not segments:
+                raise RuntimeError("Transcription failed (Groq Whisper returned no speech)")
+            segments = self._dedup_segments(segments)
+            _cache.put_asr(wav_path, model, lang, segments)
+            return segments
+
         # Try Groq Whisper first (cloud, ~30x faster). On ANY failure or empty
         # result, fall straight through to local faster-whisper large-v3.
         groq_attempted = False
@@ -5061,13 +5079,35 @@ class Pipeline:
         if self.cfg.source_language and self.cfg.source_language != "auto":
             data["language"] = self.cfg.source_language
 
-        with open(audio_path, "rb") as f:
-            resp = _requests.post(
-                url, headers=headers,
-                data=data,
-                files={"file": (audio_path.name, f, "audio/wav")},
-                timeout=300,
-            )
+        # Same provider, a few tries: rate limits (429) and brief 5xx/timeouts are
+        # normal on a busy day and must not fail a paid dub on their own.
+        resp = None
+        for attempt in range(4):
+            try:
+                with open(audio_path, "rb") as f:
+                    resp = _requests.post(
+                        url, headers=headers,
+                        data=data,
+                        files={"file": (audio_path.name, f, "audio/wav")},
+                        timeout=300,
+                    )
+            except (_requests.exceptions.Timeout, _requests.exceptions.ConnectionError):
+                if attempt == 3:
+                    raise
+                time.sleep(5 * (attempt + 1))
+                continue
+            if resp.status_code == 429 or resp.status_code >= 500:
+                if attempt == 3:
+                    break
+                wait = resp.headers.get("retry-after")
+                try:
+                    wait = min(60.0, float(wait)) if wait else 5.0 * (attempt + 1)
+                except ValueError:
+                    wait = 5.0 * (attempt + 1)
+                self._report("transcribe", 0.1, f"Groq Whisper busy (HTTP {resp.status_code}) — retrying in {wait:.0f}s...")
+                time.sleep(wait)
+                continue
+            break
         resp.raise_for_status()
         result = resp.json()
 
@@ -6419,6 +6459,27 @@ class Pipeline:
         engine = self.cfg.translation_engine
         print(f"[Translate] Engine selected: '{engine}' | GEMINI_API_KEY: {'SET' if gemini_key else 'EMPTY'}", flush=True)
 
+        # Hosted cloud-only: exactly the configured engine, never the auto chain.
+        if getattr(self.cfg, "cloud_only", False):
+            if engine == "openai":
+                if not openai_key:
+                    raise RuntimeError("Translation is not configured (OPENAI_API_KEY missing)")
+                self._report("translate", 0.05, "Translating (OpenAI)...")
+                self._translate_segments_openai(segments, openai_key)
+                return
+            if engine == "groq":
+                if not groq_key:
+                    raise RuntimeError("Translation is not configured (GROQ_API_KEY missing)")
+                self._report("translate", 0.05, "Translating (Groq)...")
+                self._translate_segments_groq(segments, groq_key)
+                return
+            raise RuntimeError(f"Translation engine '{engine}' is not allowed for hosted dubs")
+
+        if engine == "openai" and openai_key:
+            self._report("translate", 0.05, "Using OpenAI for translation...")
+            self._translate_segments_openai(segments, openai_key)
+            return
+
         turbo_engines = self._get_turbo_engines()
 
         # Specific engine selected
@@ -7100,9 +7161,12 @@ class Pipeline:
                          f"Translated batch {batch_idx + 1}/{total_batches} (Ollama: {model})")
 
     def _translate_segments_openai(self, segments, api_key):
-        """Translate segments using OpenAI GPT-4o for highest quality."""
+        """Translate segments with OpenAI (model: OPENAI_TRANSLATE_MODEL, default gpt-4.1-mini).
+        Cloud-only (hosted): a batch that still fails after its retries fails the job."""
         from openai import OpenAI
-        client = OpenAI(api_key=api_key)
+        import cloud_stack
+        client = OpenAI(api_key=api_key, timeout=120)
+        model_name = cloud_stack.openai_model()
 
         batch_size = 30
         total_batches = (len(segments) + batch_size - 1) // batch_size
@@ -7116,13 +7180,13 @@ class Pipeline:
             lines = [f"{i+1}. {seg['text']}" for i, seg in enumerate(batch)]
             user_msg = self._get_translation_prompt("user_prefix") + "\n".join(lines)
 
-            retries = 3
+            retries = 4 if getattr(self.cfg, "cloud_only", False) else 3
             success = False
             best = None   # by-number lines; a reply that skips a line is re-requested
             for attempt in range(retries):
                 try:
                     response = client.chat.completions.create(
-                        model="gpt-4o",
+                        model=model_name,
                         messages=[
                             {"role": "system", "content": system_msg},
                             {"role": "user", "content": user_msg},
@@ -7136,15 +7200,18 @@ class Pipeline:
                 except Exception as e:
                     best = self._better_partial(best, e)
                     if attempt < retries - 1:
-                        wait = 2 * (attempt + 1)
+                        wait = (5 if "429" in str(e) or "rate" in str(e).lower() else 2) * (attempt + 1)
                         self._report("translate", 0.1 + 0.8 * (batch_idx / total_batches),
-                                     f"GPT-4o batch {batch_idx + 1}: {str(e)[:80] or type(e).__name__}"
+                                     f"OpenAI batch {batch_idx + 1}: {str(e)[:80] or type(e).__name__}"
                                      f" — retrying in {wait}s...")
                         time.sleep(wait)
 
             if success:
-                self._fill_numbered_batch(batch, best, "GPT-4o",
+                self._fill_numbered_batch(batch, best, f"OpenAI {model_name}",
                                           0.1 + 0.9 * (batch_idx / total_batches))
+            elif getattr(self.cfg, "cloud_only", False):
+                raise RuntimeError(f"Translation failed (OpenAI {model_name}, batch {batch_idx + 1}/{total_batches}): "
+                                   f"{str(best)[:160] if best else 'no reply'}")
             else:
                 # Fall back to Groq > Gemini > line by line (Ollama/Google)
                 groq_key = get_groq_key()
@@ -7164,7 +7231,7 @@ class Pipeline:
                                               0.1 + 0.9 * (batch_idx / total_batches))
 
             self._report("translate", 0.1 + 0.9 * ((batch_idx + 1) / total_batches),
-                         f"Translated batch {batch_idx + 1}/{total_batches} (GPT-4o)")
+                         f"Translated batch {batch_idx + 1}/{total_batches} (OpenAI {model_name})")
 
     def _translate_segments_cerebras(self, segments):
         """Translate segments using Cerebras (Llama 3.3 70B) — FASTEST LLM inference.
@@ -7927,6 +7994,10 @@ class Pipeline:
 
     # ── Step 5: Continuous TTS ────────────────────────────────────────────
     def _tts_continuous(self, translated_text: str) -> Path:
+        self._no_edge_in_cloud("_tts_continuous")
+        return self._tts_continuous_impl(translated_text)
+
+    def _tts_continuous_impl(self, translated_text: str) -> Path:
         """Synthesize the entire translated narrative as ONE single TTS call."""
         import edge_tts
 
@@ -7963,6 +8034,10 @@ class Pipeline:
 
     # ── Step 5b: Time-aligned TTS ─────────────────────────────────────────
     def _tts_time_aligned(self, segments, total_duration, prefix="", progress_base=0.0, progress_span=1.0):
+        self._no_edge_in_cloud("_tts_time_aligned")
+        return self._tts_time_aligned_impl(segments, total_duration, prefix, progress_base, progress_span)
+
+    def _tts_time_aligned_impl(self, segments, total_duration, prefix="", progress_base=0.0, progress_span=1.0):
         """Natural-flow TTS: generate at natural speed, place at original timestamps.
 
         No speed manipulation — speech sounds completely natural.
@@ -10013,6 +10088,20 @@ class Pipeline:
         if is_english:
             return self._generate_tts_english(segments)
 
+        # ── Hosted cloud-only: exactly one voice provider, never Edge/GPU ──
+        if getattr(self.cfg, "cloud_only", False):
+            if self.cfg.use_sarvam_bulbul:
+                if not get_sarvam_key():
+                    raise RuntimeError("Voices are not configured (SARVAM_API_KEY missing)")
+                if target.split("-")[0] not in self.SARVAM_SUPPORTED_LANGS:
+                    raise RuntimeError(f"Sarvam has no voice for '{target}'")
+                self._report("synthesize", 0.05, "Voicing (Sarvam Bulbul)...")
+                return self._tts_sarvam_bulbul(segments)
+            if self.cfg.use_google_tts:
+                self._report("synthesize", 0.05, "Voicing (Google Chirp 3 HD)...")
+                return self._salvage_with_sarvam(segments, self._tts_google_cloud(segments))
+            raise RuntimeError("No hosted voice provider selected")
+
         # ── Non-English dubbing ──────────────────────────────────────────
         # QUAD PARALLEL: CosyVoice (10% complex) + XTTS (GPU) + Sarvam (cloud) + Edge (fallback)
         # CosyVoice is handled INSIDE _tts_triple_parallel (not standalone anymore)
@@ -11001,8 +11090,12 @@ class Pipeline:
             )
 
         # Pick speaker based on target language
+        import cloud_stack
+        cloud = getattr(self.cfg, "cloud_only", False)
         speaker = "shubh"  # Default Hindi male voice — clear, natural
+        sarvam_model = cloud_stack.sarvam_model()
         tts_data = []
+        unvoiced = []      # cloud-only: a paid dub never ships with a missing line
         total = len(segments)
 
         for i, seg in enumerate(segments):
@@ -11030,7 +11123,7 @@ class Pipeline:
             current_key = api_key
             success = False
 
-            for attempt in range(max(max_retries, 2)):
+            for attempt in range(max(max_retries, 5 if cloud else 2)):
                 try:
                     resp = requests.post(
                         "https://api.sarvam.ai/text-to-speech",
@@ -11041,8 +11134,8 @@ class Pipeline:
                         json={
                             "text": text,
                             "target_language_code": lang_code,
-                            "speaker": self._sarvam_speaker_for_seg(seg),
-                            "model": "bulbul:v3",
+                            "speaker": cloud_stack.sarvam_speaker() if cloud else self._sarvam_speaker_for_seg(seg),
+                            "model": sarvam_model,
                             "pace": 1.0,
                             "temperature": 0.6,
                             "speech_sample_rate": 24000,
@@ -11051,12 +11144,14 @@ class Pipeline:
                         timeout=30,
                     )
 
-                    if resp.status_code == 429:
-                        # Quota exhausted — rotate key
+                    if resp.status_code == 429 or (cloud and resp.status_code >= 500):
+                        # Quota/rate limit (or a brief server error): rotate key and wait
                         _sarvam_keys.report_quota_error(current_key)
                         current_key = get_sarvam_key()
                         self._report("synthesize", 0.1 + 0.8 * ((i + 1) / total),
-                                     f"Sarvam key quota hit — rotated to next key (attempt {attempt + 1})...")
+                                     f"Sarvam busy (HTTP {resp.status_code}) — retrying (attempt {attempt + 1})...")
+                        if cloud:
+                            time.sleep(3 * (attempt + 1))
                         continue
 
                     if resp.status_code != 200:
@@ -11104,18 +11199,25 @@ class Pipeline:
                     break
 
             if not success or not wav_path.exists() or wav_path.stat().st_size == 0:
+                unvoiced.append(i + 1)
                 continue
 
             tts_dur = self._get_duration(wav_path)
-            tts_data.append({
+            item = {
                 "start": seg["start"],
                 "end": seg["end"],
                 "wav": wav_path,
                 "duration": tts_dur,
-            })
+            }
+            if "_seg_idx" in seg:          # retries match results back by line number
+                item["_seg_idx"] = seg["_seg_idx"]
+            tts_data.append(item)
             self._report("synthesize", 0.1 + 0.8 * ((i + 1) / total),
                          f"Sarvam Bulbul: {i+1}/{total} segments...")
 
+        if cloud and unvoiced:
+            raise RuntimeError(f"Voicing failed (Sarvam {sarvam_model}): {len(unvoiced)} line(s) could not be voiced "
+                               f"(first: {unvoiced[:5]})")
         return tts_data
 
     def _tts_sarvam_parallel(self, segments, work_dir=None):
@@ -11867,6 +11969,7 @@ class Pipeline:
         return f'<speak>{safe}</speak>'
 
     async def _edge_tts_single(self, text, mp3_path, voice=None, rate=None):
+        self._no_edge_in_cloud("_edge_tts_single")
         """Generate a single segment with edge-tts (results cached by text+voice+rate)."""
         import edge_tts
         _voice = voice or self.cfg.tts_voice
@@ -13229,12 +13332,16 @@ class Pipeline:
         Returns the measured WPM, or the static baseline on any failure.
         Cost: ~3-8 seconds (5 Edge-TTS calls + 5 ffprobe calls).
         """
+        static_wpm = int(getattr(self.cfg, "tts_rate_target_wpm", 130) or 130)
+        if getattr(self.cfg, "cloud_only", False):
+            # Hosted: the voice is Sarvam, and customer text must never go to
+            # Edge's consumer endpoint just to time a different voice.
+            return float(static_wpm)
         import edge_tts
         import asyncio
         import time as _time
 
         t0 = _time.time()
-        static_wpm = int(getattr(self.cfg, "tts_rate_target_wpm", 130) or 130)
         voice = self.cfg.tts_voice
         work_dir = self.cfg.work_dir
 
@@ -13577,7 +13684,25 @@ class Pipeline:
             i += 2
         return out
 
+    def _tts_retry(self, segments, work_dir):
+        """Re-voice lines after the main voice step: the hosted voice (Sarvam) in
+        cloud-only mode, Edge on the desktop app as before."""
+        if getattr(self.cfg, "cloud_only", False) and self.cfg.use_sarvam_bulbul:
+            return self._tts_sarvam_bulbul(segments, work_dir=work_dir)
+        return self._tts_edge(segments, voice_map=self._voice_map, work_dir=work_dir)
+
+    def _no_edge_in_cloud(self, where: str) -> None:
+        """Hosted cloud-only dubs never reach Edge (no commercial licence; customer
+        text must not go to a consumer endpoint). Any path that would is a bug:
+        fail the job (time returned) rather than ship an Edge voice."""
+        if getattr(self.cfg, "cloud_only", False):
+            raise RuntimeError(f"Edge-TTS is not allowed for hosted dubs ({where})")
+
     def _tts_edge(self, segments, voice_map=None, work_dir=None):
+        self._no_edge_in_cloud("_tts_edge")
+        return self._tts_edge_impl(segments, voice_map=voice_map, work_dir=work_dir)
+
+    def _tts_edge_impl(self, segments, voice_map=None, work_dir=None):
         """Generate TTS using edge-tts (free Microsoft voices).
         If voice_map is provided, each segment uses its speaker's assigned voice.
         Uses parallel processing for speed — 120 segments at once.
@@ -15401,8 +15526,7 @@ class Pipeline:
             for fi, seg in zip(failed_indices, retry_segs):
                 seg["_retry_idx"] = fi
             try:
-                retry_results = self._tts_edge(retry_segs, voice_map=self._voice_map,
-                                               work_dir=retry_dir)
+                retry_results = self._tts_retry(retry_segs, retry_dir)
                 # Match by _seg_idx first, then timestamp fallback
                 for result in retry_results:
                     matched = False
@@ -15430,6 +15554,9 @@ class Pipeline:
             if failed_indices:
                 print(f"[TTS Manager] WARNING: {len(failed_indices)} still failed: "
                       f"{failed_indices}", flush=True)
+                if getattr(self.cfg, "cloud_only", False):
+                    raise RuntimeError(f"Voicing failed: {len(failed_indices)} line(s) have no audio "
+                                       f"(first: {[i + 1 for i in failed_indices[:5]]})")
 
         # ── Step 3: VERIFY — Duration + Energy check (every segment) ──────
         # Re-transcription doesn't work for Hindi (Whisper writes in different
@@ -15582,11 +15709,7 @@ class Pipeline:
                                  f"Retry round {retry_round+1}/{MAX_RETRIES}: "
                                  f"{len(retry_segs)} segments via Edge-TTS x120")
                     try:
-                        results = self._tts_edge(
-                            retry_segs,
-                            voice_map=self._voice_map,
-                            work_dir=round_dir,
-                        )
+                        results = self._tts_retry(retry_segs, round_dir)
                     except Exception as e:
                         print(f"[TTS Verify] retry round {retry_round} failed: {e}",
                               flush=True)

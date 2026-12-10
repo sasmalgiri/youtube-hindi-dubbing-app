@@ -31,14 +31,32 @@ def load_corpus(path: Path = CORPUS) -> List[Dict]:
 
 
 def pipeline_translator(engine: str, target: str = "hi") -> Callable[[List[str]], List[str]]:
-    """Translate a list of English lines with the pipeline's own code path."""
+    """Translate a list of English lines with the pipeline's own code path.
+    ``openai:<model>`` picks the OpenAI model (e.g. openai:gpt-6.2-astra); OpenAI and
+    Groq run exactly as hosted dubs do (cloud-only: no silent switch to another engine)."""
+    import os
     import tempfile
     from pipeline import Pipeline, PipelineConfig
+    engine, _, model = engine.partition(":")
 
     def run(lines: List[str]) -> List[str]:
+        old = os.environ.get("OPENAI_TRANSLATE_MODEL")
+        if model:
+            os.environ["OPENAI_TRANSLATE_MODEL"] = model
+        try:
+            return _run(lines)
+        finally:
+            if model:
+                if old is None:
+                    os.environ.pop("OPENAI_TRANSLATE_MODEL", None)
+                else:
+                    os.environ["OPENAI_TRANSLATE_MODEL"] = old
+
+    def _run(lines: List[str]) -> List[str]:
         with tempfile.TemporaryDirectory() as td:
             cfg = PipelineConfig(source="bench.mp4", work_dir=Path(td) / "w", output_path=Path(td) / "o.mp4",
-                                 translation_engine=engine, source_language="en", target_language=target)
+                                 translation_engine=engine, source_language="en", target_language=target,
+                                 cloud_only=engine in ("openai", "groq"))
             p = Pipeline(cfg)
             # one segment per line, spaced apart so fragment merging never joins them
             segs = [{"start": i * 10.0, "end": i * 10.0 + 6.0, "text": t} for i, t in enumerate(lines)]
@@ -90,9 +108,27 @@ def markdown(report: Dict) -> str:
     return "\n".join(L) + "\n"
 
 
+def review_sheet(report: Dict, corpus: List[Dict]) -> Dict[str, str]:
+    """Blind side-by-side sheet for a Hindi listener: engines appear as A, B, C...
+    (the key is a separate file), one row per English line, a score column each."""
+    runs = [r for r in report["runs"] if not r["error"]]
+    labels = {r["engine"]: chr(ord("A") + i) for i, r in enumerate(runs)}
+    L = [f"# Hindi translation review — {len(corpus)} lines", "",
+         "For each line, score every version 1–5 for **natural, correct spoken Hindi** "
+         "(5 = sounds like a native dubbing artist, 1 = wrong or unnatural). Do not look at the key until you finish.", ""]
+    for i, c in enumerate(corpus):
+        L += [f"## {i + 1}. {c['en']}", ""]
+        for r in runs:
+            L.append(f"- **{labels[r['engine']]}**: {r['items'][i]['hi'] or '(nothing)'}  — score: ___")
+        L.append("")
+    key = "\n".join(f"{v} = {k}" for k, v in labels.items()) + "\n"
+    return {"sheet": "\n".join(L), "key": key}
+
+
 def main(argv=None, translators: Optional[Dict[str, Callable]] = None) -> int:
     ap = argparse.ArgumentParser(description="Hindi translation benchmark")
-    ap.add_argument("--engines", default="groq", help="comma list, e.g. groq,gemini,cerebras")
+    ap.add_argument("--engines", default="groq",
+                    help="comma list, e.g. groq,gemini,openai:gpt-4.1-mini,openai:gpt-6.2-astra")
     ap.add_argument("--corpus", default=str(CORPUS))
     ap.add_argument("--target", default="hi", help="target language code from languages.py (hi, es, bn, ar, ja, ...)")
     ap.add_argument("--out", default=str(REPORTS))
@@ -113,6 +149,10 @@ def main(argv=None, translators: Optional[Dict[str, Callable]] = None) -> int:
     def save():   # after every engine, so a hung provider never loses earlier results
         (out / f"{stem}.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         (out / f"{stem}.md").write_text(markdown(report), encoding="utf-8")
+        if len(runs) > 1:
+            rs = review_sheet(report, corpus)
+            (out / f"{stem}_review.md").write_text(rs["sheet"], encoding="utf-8")
+            (out / f"{stem}_review_KEY.txt").write_text(rs["key"], encoding="utf-8")
 
     for e in [x.strip() for x in a.engines.split(",") if x.strip()]:
         tr = (translators or {}).get(e) or pipeline_translator(e, a.target)

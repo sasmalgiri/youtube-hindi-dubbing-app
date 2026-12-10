@@ -94,7 +94,7 @@ _M: List[Module] = [
     Module("pipeline.classic", "pipeline", "Classic", "The original sentence-level pipeline.", hosted=True,
            fields=(("pipeline_mode", "classic"),)),
     Module("pipeline.hindi_dialogue", "pipeline", "Hindi Dialogue", "Turn-based dialogue profile with speakers, review and revoice.",
-           hosted=True, fields=(("pipeline_mode", "hindi_dialogue"),)),
+           fields=(("pipeline_mode", "hindi_dialogue"),), why="cloud-only launch: speaker detection needs this PC's GPU"),
     Module("pipeline.hybrid", "pipeline", "Hybrid", "Word-level hybrid pipeline.", fields=(("pipeline_mode", "hybrid"),)),
     Module("pipeline.new", "pipeline", "New (experimental)", "Modular pipeline, experimental.",
            fields=(("pipeline_mode", "new"), ("use_new_pipeline", True))),
@@ -103,18 +103,22 @@ _M: List[Module] = [
     Module("pipeline.srtdub", "pipeline", "SRT Direct", "SRT direct legacy flow (single voice).", fields=(("pipeline_mode", "srtdub"),)),
 
     # Speech-to-text
-    Module("asr.groq-whisper", "asr", "Groq Whisper", "Cloud Whisper large-v3 (free tier).", hosted=True,
+    Module("asr.groq-whisper", "asr", "Groq Whisper", "Cloud Whisper large-v3 (paid tier for hosted).", hosted=True,
            fields=(("asr_model", "groq-whisper"), ("asr_model", "groq"))),
-    Module("asr.large-v3", "asr", "Whisper large-v3 (this PC)", "faster-whisper on the GPU.", hosted=True, fields=(("asr_model", "large-v3"),)),
-    Module("asr.large-v3-turbo", "asr", "Whisper turbo (this PC)", "faster-whisper turbo.", hosted=True, fields=(("asr_model", "large-v3-turbo"),)),
+    Module("asr.large-v3", "asr", "Whisper large-v3 (this PC)", "faster-whisper on the GPU.", fields=(("asr_model", "large-v3"),),
+           why="cloud-only launch: no GPU in hosted"),
+    Module("asr.large-v3-turbo", "asr", "Whisper turbo (this PC)", "faster-whisper turbo.", fields=(("asr_model", "large-v3-turbo"),),
+           why="cloud-only launch: no GPU in hosted"),
     Module("asr.medium", "asr", "Whisper medium", "Smaller local model.", fields=(("asr_model", "medium"),)),
     Module("asr.small", "asr", "Whisper small", "Smaller local model.", fields=(("asr_model", "small"),)),
     Module("asr.base", "asr", "Whisper base", "Smallest local model.", fields=(("asr_model", "base"),)),
     Module("asr.parakeet", "asr", "Parakeet", "NVIDIA Parakeet (English).", fields=(("asr_model", "parakeet"),)),
-    Module("asr.whisperx", "asr", "WhisperX alignment", "Forced alignment for word timestamps.", hosted=True,
-           fields=(("use_whisperx", True),)),
+    Module("asr.whisperx", "asr", "WhisperX alignment", "Forced alignment for word timestamps.",
+           fields=(("use_whisperx", True),), why="cloud-only launch: no GPU in hosted"),
 
     # Translation
+    Module("mt.openai", "mt", "OpenAI", "OpenAI translation (OPENAI_TRANSLATE_MODEL, default gpt-4.1-mini).", hosted=True,
+           fields=(("translation_engine", "openai"),)),
     Module("mt.groq", "mt", "Groq LLM", "LLM translation through Groq.", hosted=True, fields=(("translation_engine", "groq"),)),
     Module("mt.gemini", "mt", "Gemini", "Google Gemini translation.", hosted=True, fields=(("translation_engine", "gemini"),)),
     Module("mt.cerebras", "mt", "Cerebras", "Cerebras LLM translation.", fields=(("translation_engine", "cerebras"),)),
@@ -154,10 +158,10 @@ _M: List[Module] = [
            locked_hosted=True, why="L02"),
 
     # Processing options
-    Module("option.multi_speaker", "option", "Multi-speaker voices", "One voice per detected speaker.", hosted=True,
-           fields=(("multi_speaker", True),)),
+    Module("option.multi_speaker", "option", "Multi-speaker voices", "One voice per detected speaker.",
+           fields=(("multi_speaker", True),), why="cloud-only launch: speaker detection needs a GPU"),
     Module("option.mix_original", "option", "Mix original background", "Keep the original music/effects under the dub.",
-           hosted=True, fields=(("mix_original", True),)),
+           fields=(("mix_original", True),), why="cloud-only launch: music separation (Demucs) needs a GPU"),
     Module("option.step_by_step", "option", "Step-by-step review", "Pause after transcription and translation.",
            hosted=True, fields=(("step_by_step", True),), routes=(("POST", "/api/jobs/{id}/continue"),)),
     Module("option.manual_review", "option", "Manual review", "Hold segments for manual review.",
@@ -170,8 +174,9 @@ _M: List[Module] = [
            fields=(("use_global_stretch", True),)),
     Module("option.compare_translations", "option", "Compare translations", "Side-by-side translation engines.",
            routes=(("POST", "/api/jobs/{id}/compare-translations"),)),
-    Module("option.revoice", "option", "Review and revoice", "Edit lines and regenerate their audio.", hosted=True,
-           routes=(("POST", "/api/jobs/{id}/dialogue/revoice"), ("POST", "/api/jobs/{id}/dialogue/review"))),
+    Module("option.revoice", "option", "Review and revoice", "Edit lines and regenerate their audio.",
+           routes=(("POST", "/api/jobs/{id}/dialogue/revoice"), ("POST", "/api/jobs/{id}/dialogue/review")),
+           why="cloud-only launch: re-voice works on Hindi Dialogue jobs only"),
 
     # Video editing (L08: ordinary editing controls, not an evasion feature)
     Module("visual.transforms", "visual", "Visual adjustments", "Mirror, hue and zoom adjustments applied to the output video.",

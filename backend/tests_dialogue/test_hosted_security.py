@@ -33,6 +33,10 @@ def test_revoice_is_capped_per_dub(env, media, monkeypatch):
                                                     "rights_accepted": True, "rights_version": rights(c)}).json()["id"]
     assert wait_closed(env, jid) == "settled"
     app = env["app"]
+    # cloud-only launch: re-voice is switched off in hosted, so the route does not exist
+    assert c.post(f"/api/jobs/{jid}/dialogue/revoice", json={}).status_code == 404
+    # switched back on by the owner, the per-dub cap still holds
+    app._features.set_state("option.revoice", True)
     monkeypatch.setattr(app, "MAX_REVOICES", 2)
     job = app.JOBS[jid]
     job.billing = {**job.billing, "revoices": 2}

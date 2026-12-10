@@ -8,6 +8,9 @@ voice used on this PC (local profile only).
 A language is *sellable* in the hosted service only when it has
   * a translation benchmark baseline  (quality/reports/baseline_<engine>_<lang>*.json), and
   * a reviewer sign-off              (quality/signoffs.json: {"<lang>": {"by": ..., "date": ..., "voice": "<exact voice>", "styles": [...]}})
+    The voice is the hosted one from cloud_stack.voice_id, e.g. "sarvam:bulbul:v3:shubh"
+    (or "hi-IN-Chirp3-HD-Kore" when VOICEDUB_HOSTED_TTS=google). With Sarvam, only
+    Sarvam's Indian languages have a hosted voice.
 Hindi is the flagship and is signed off by the owner decision of 2026-11-20.
 Everything else is "beta": usable locally, shown as coming soon in hosted.
 """
@@ -87,6 +90,12 @@ def _signoffs() -> Dict[str, Dict]:
         return {}
 
 
+def hosted_voice(lang: Optional[Language]) -> Optional[str]:
+    """The exact voice hosted dubs use for this language (cloud_stack: Sarvam or Chirp)."""
+    import cloud_stack
+    return cloud_stack.voice_id(lang)
+
+
 def has_baseline(code: str) -> bool:
     if code == FLAGSHIP:
         return any(REPORTS.glob("baseline_*.json"))
@@ -101,12 +110,13 @@ def status(code: str) -> Dict:
     if not has_baseline(lang.code):
         missing.append("translation benchmark baseline")
     so = _signoffs().get(lang.code)
+    voice = hosted_voice(lang)
+    if voice is None:
+        missing.append("a commercially cleared voice")
     if not so:
         missing.append("native reviewer sign-off")            # Hindi too: no flagship exception
-    elif so.get("voice") != lang.chirp_voice():
-        missing.append("sign-off for the current voice (it was given for " + str(so.get("voice")) + ")")
-    if lang.chirp_locale is None and not lang.sarvam:
-        missing.append("a commercially cleared voice")
+    elif voice is not None and so.get("voice") != voice:
+        missing.append("sign-off for the current voice " + voice + " (it was given for " + str(so.get("voice")) + ")")
     return {"sellable": not missing, "why": "; ".join(missing)}
 
 
@@ -119,7 +129,7 @@ def describe(hosted: bool) -> List[Dict]:
     for lang in LANGUAGES.values():
         st = status(lang.code)
         out.append({"code": lang.code, "name": lang.name, "native": lang.native, "script": lang.script,
-                    "rtl": lang.rtl, "flagship": lang.code == FLAGSHIP, "voice": lang.chirp_voice(),
+                    "rtl": lang.rtl, "flagship": lang.code == FLAGSHIP, "voice": hosted_voice(lang),
                     "fallback": "sarvam" if lang.sarvam else None,
                     "available": st["sellable"] or not hosted or lang.code in preview_languages(), "sellable": st["sellable"], "missing": st["why"]})
     return out

@@ -328,6 +328,7 @@ class JobCreateRequest(BaseModel):
     fast_assemble: bool = False
     dub_chain: List[str] = []
     enable_manual_review: bool = False
+    cloud_only: bool = False           # hosted paid dubs: one provider per step, no GPU, a provider failure fails the job (cloud_stack.py)
     use_whisperx: bool = True          # WhisperX forced alignment for tighter word timestamps (on by default; whisperx installed)
     whisper_gpu_fallback: bool = True  # local Whisper GPU fallback when WhisperX is 'not proper'
     whisper_fallback_model: str = "large-v3"   # fallback model: large-v3 | medium
@@ -481,7 +482,8 @@ DIALOGUE_STEP_WEIGHTS = {
 JOBS: Dict[str, Job] = {}
 MAX_JOBS = 200
 # Only run one pipeline at a time to avoid resource contention
-_pipeline_semaphore = threading.Semaphore(1)
+import cloud_stack as _cloud_stack
+_pipeline_semaphore = threading.Semaphore(_cloud_stack.max_pipelines())   # VOICEDUB_MAX_PIPELINES (default 1)
 BASE_DIR = Path(__file__).resolve().parent
 # Job history (jobs.db) and the saved/completed link lists. Overridable so
 # the test suite never writes its throwaway jobs into the real history.
@@ -1375,12 +1377,7 @@ def submit_draft(draft_id: str, body: SubmitRequest, request: Request):
         # for N languages used to charge for N and dub only the first).
         for i, ln in enumerate(lines):
             jid = job_id if i == 0 else uuid.uuid4().hex[:12]
-            req = JobCreateRequest(
-                url=d["path"], source_language="en", target_language=ln["language"],
-                dub_duration=int(q.get("minutes") or 0),
-                use_edge_tts=_features.is_on("tts.edge"),
-                use_google_tts=(not _features.is_on("tts.edge")) and _features.is_on("tts.google"),
-                multi_speaker=False, visual_transforms=False if hosted else True)
+            req = _funded_request(d["path"], ln["language"], int(q.get("minutes") or 0), hosted)
             msg = _features.job_refusal(req, "upload")
             if msg:
                 raise _submission.SubmitError(msg, 400)
@@ -1430,6 +1427,18 @@ def submit_draft(draft_id: str, body: SubmitRequest, request: Request):
             "queue_position": q_.position(job_id)}
 
 
+def _funded_request(path: str, language: str, minutes: int, hosted: bool) -> "JobCreateRequest":
+    """The pipeline request for a paid dub. Hosted: the cloud-only stack from
+    cloud_stack.py (one provider per step, no GPU, no Edge). Local: as before."""
+    if hosted:
+        return JobCreateRequest(url=path, source_language="en", target_language=language, dub_duration=minutes,
+                                visual_transforms=False, **_cloud_stack.request_fields())
+    return JobCreateRequest(url=path, source_language="en", target_language=language, dub_duration=minutes,
+                            use_edge_tts=_features.is_on("tts.edge"),
+                            use_google_tts=(not _features.is_on("tts.edge")) and _features.is_on("tts.google"),
+                            multi_speaker=False, visual_transforms=True)
+
+
 def _release_all(acct: str, job_ids) -> None:
     for jid in job_ids:
         led = _ledger()
@@ -1471,7 +1480,12 @@ def _write_manifest(job, draft: dict, quote: dict, req, rights_version: str) -> 
         "interval": {"start": 0, "minutes": int(quote.get("minutes") or 0)},
         "source_language": "en", "targets": list(quote.get("languages") or []),
         "style": quote.get("style"), "quality": quote.get("quality"),
-        "voices": {"edge": bool(req.use_edge_tts), "google": bool(req.use_google_tts)},
+        "voices": {"edge": bool(req.use_edge_tts), "google": bool(req.use_google_tts),
+                   "sarvam": bool(getattr(req, "use_sarvam_bulbul", False))},
+        "engines": {"asr": req.asr_model, "mt": req.translation_engine, "cloud_only": bool(getattr(req, "cloud_only", False)),
+                    **({"openai_model": _cloud_stack.openai_model()} if req.translation_engine == "openai" else {}),
+                    **({"sarvam_model": _cloud_stack.sarvam_model(), "sarvam_speaker": _cloud_stack.sarvam_speaker()}
+                       if getattr(req, "use_sarvam_bulbul", False) else {})},
         "quote": {"id": quote["id"], "price_version": quote["price_version"],
                   "standard_seconds": quote["standard_seconds"], "premium_seconds": quote["premium_seconds"],
                   "cash_minor": quote["cash_minor"]},
@@ -1517,7 +1531,7 @@ def _queue() -> "_workqueue.WorkQueue":
     q = getattr(_queue, "_q", None)
     if q is None:
         q = _workqueue.WorkQueue(STATE_DIR / "queue.db", _run_funded, on_give_up=_give_up_funded,
-                                 max_global=int(os.environ.get("VOICEDUB_MAX_FUNDED_JOBS", "1") or 1),
+                                 max_global=int(os.environ.get("VOICEDUB_MAX_FUNDED_JOBS") or _cloud_stack.max_pipelines()),
                                  max_per_account=int(os.environ.get("VOICEDUB_MAX_JOBS_PER_ACCOUNT", "1") or 1))
         _queue._q = q
         q.start()
@@ -1601,11 +1615,7 @@ def _start_batch_child(owner, acct, child, batch_id, rights_version) -> str:
         raise _submission.SubmitError("This batch was priced before a fix; price the batch again", 409)
     d = st.draft(child["draft_id"], owner)
     hosted = _features.profile() == "hosted"
-    req = JobCreateRequest(
-        url=d["path"], source_language="en", target_language=q["languages"][0], dub_duration=int(q.get("minutes") or 0),
-        use_edge_tts=_features.is_on("tts.edge"),
-        use_google_tts=(not _features.is_on("tts.edge")) and _features.is_on("tts.google"),
-        multi_speaker=False, visual_transforms=False if hosted else True)
+    req = _funded_request(d["path"], q["languages"][0], int(q.get("minutes") or 0), hosted)
     msg = _features.job_refusal(req, "upload")
     if msg:
         raise _submission.SubmitError(msg, 400)
@@ -2844,18 +2854,27 @@ def _run_job(job: Job, req: JobCreateRequest):
         except Exception:
             pass
 
-    # ── TTS ENGINE LOCK: Edge-TTS only ──
-    # Lock to Edge-TTS as the sole engine. All other engines are forced OFF
-    # so the user can't accidentally flip a UI toggle and get CosyVoice/etc.
-    req.use_edge_tts       = True
-    req.use_cosyvoice      = False
-    req.use_chatterbox     = False
-    req.use_indic_parler   = False
-    req.use_sarvam_bulbul  = False
-    req.use_elevenlabs     = False
-    req.use_google_tts     = False
-    req.use_coqui_xtts     = False
-    req.use_fish_speech    = False
+    # ── TTS ENGINE LOCK ──
+    # Desktop app: Edge-TTS only (all other engines forced OFF so a UI toggle
+    # can't pick CosyVoice/etc.). Hosted paid dubs (cloud_only) keep the one
+    # voice the submit step chose from cloud_stack: never Edge (no commercial
+    # licence) and never a local GPU engine.
+    if getattr(req, "cloud_only", False):
+        import cloud_stack as _cloud
+        for k, v in _cloud.request_fields().items():
+            setattr(req, k, v)
+        req.use_cosyvoice = req.use_chatterbox = req.use_indic_parler = False
+        req.use_elevenlabs = req.use_coqui_xtts = req.use_fish_speech = False
+    else:
+        req.use_edge_tts       = True
+        req.use_cosyvoice      = False
+        req.use_chatterbox     = False
+        req.use_indic_parler   = False
+        req.use_sarvam_bulbul  = False
+        req.use_elevenlabs     = False
+        req.use_google_tts     = False
+        req.use_coqui_xtts     = False
+        req.use_fish_speech    = False
 
     # ── SOURCE LANGUAGE LOCK: English ──
     # Before any mode dispatch: every path below (classic, split, dialogue,
@@ -2907,7 +2926,8 @@ def _run_job(job: Job, req: JobCreateRequest):
     _pipeline_semaphore.acquire()
     try:
         job.state = "running"
-        _setup_status("Initializing pipeline (Edge-TTS Madhur locked)...", 0.10)
+        _setup_status("Initializing pipeline..." if getattr(req, "cloud_only", False)
+                      else "Initializing pipeline (Edge-TTS Madhur locked)...", 0.10)
 
         job_dir = OUTPUTS / job.id
         job_dir.mkdir(parents=True, exist_ok=True)
@@ -3010,6 +3030,7 @@ def _run_job(job: Job, req: JobCreateRequest):
             fast_assemble=req.fast_assemble,
             enable_manual_review=req.enable_manual_review,
             use_whisperx=req.use_whisperx,
+            cloud_only=getattr(req, 'cloud_only', False),
             whisper_gpu_fallback=getattr(req, 'whisper_gpu_fallback', True),
             whisper_fallback_model=getattr(req, 'whisper_fallback_model', 'large-v3'),
             visual_transforms=getattr(req, 'visual_transforms', True),
@@ -3698,6 +3719,7 @@ def _run_job_split(job: Job, req: JobCreateRequest, voice: str):
             fast_assemble=req.fast_assemble,
             enable_manual_review=req.enable_manual_review,
             use_whisperx=req.use_whisperx,
+            cloud_only=getattr(req, 'cloud_only', False),
             whisper_gpu_fallback=getattr(req, 'whisper_gpu_fallback', True),
             whisper_fallback_model=getattr(req, 'whisper_fallback_model', 'large-v3'),
             visual_transforms=getattr(req, 'visual_transforms', True),
@@ -3851,6 +3873,7 @@ def _run_job_split(job: Job, req: JobCreateRequest, voice: str):
             fast_assemble=req.fast_assemble,
             enable_manual_review=req.enable_manual_review,
             use_whisperx=req.use_whisperx,
+            cloud_only=getattr(req, 'cloud_only', False),
             whisper_gpu_fallback=getattr(req, 'whisper_gpu_fallback', True),
             whisper_fallback_model=getattr(req, 'whisper_fallback_model', 'large-v3'),
             visual_transforms=getattr(req, 'visual_transforms', True),
@@ -4733,6 +4756,7 @@ def _run_job_with_srt(job: Job, req: JobCreateRequest, srt_path: Path):
             fast_assemble=req.fast_assemble,
             enable_manual_review=req.enable_manual_review,
             use_whisperx=req.use_whisperx,
+            cloud_only=getattr(req, 'cloud_only', False),
             whisper_gpu_fallback=getattr(req, 'whisper_gpu_fallback', True),
             whisper_fallback_model=getattr(req, 'whisper_fallback_model', 'large-v3'),
             visual_transforms=getattr(req, 'visual_transforms', True),

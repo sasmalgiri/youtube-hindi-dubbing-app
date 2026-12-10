@@ -14,7 +14,7 @@ const FAQ: [string, string][] = [
     ['What do I pay for?', 'Prepaid time. One hour covers one hour of source video dubbed into one language. Time does not expire.'],
     ['What if a dub fails?', 'It costs nothing. Time is held when a job starts and only taken once the finished dub passes our delivery check; otherwise it goes back to your balance automatically.'],
     ['Which languages?', 'The ones marked "Available" below are fully reviewed. "Preview" languages work but have not yet been signed off by a native reviewer.'],
-    ['Can I fix a line?', 'Yes. You can review the script, change a line and re-voice the dub a few times at no extra charge.'],
+    ['Can I fix a line?', 'Not yet. Editing single lines and re-voicing them is coming soon. If a dub has a mistake, write to us and we will look at it.'],
     ['What can I upload?', 'Only videos you own or have the rights to dub. You confirm this before every job.'],
     ['Do you train on my videos?', 'No. Your content is used only to make your dubs. You can delete your account and files at any time.'],
 ];

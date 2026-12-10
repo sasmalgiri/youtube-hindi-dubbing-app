@@ -6,9 +6,10 @@ Usage (from backend/):
     python setup_check.py --live     # also calls each provider read-only
     python setup_check.py --json
 
-Live calls are read-only and free: Razorpay lists one order, Google lists
-the Hindi voices, SMTP logs in without sending, Sarvam is not called (it
-bills per call), storage writes and deletes one tiny object.
+Live calls are read-only and free: Razorpay lists one order, Groq lists its
+models, OpenAI reads the translation model, Google lists the Hindi voices,
+SMTP logs in without sending, Sarvam is not called (it bills per call),
+storage writes and deletes one tiny object.
 Exit code 0 when everything needed for the hosted pilot is ready.
 """
 from __future__ import annotations
@@ -21,6 +22,8 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import cloud_stack as _cloud   # noqa: E402  (which translator/voice the hosted service uses)
 
 
 def _load_env_file() -> None:
@@ -95,6 +98,24 @@ def _chirp_live():
     return None if want in names else f"voice {want} not offered to this key"
 
 
+def _groq_live():
+    import requests   # lists models: free, no audio sent
+    r = requests.get("https://api.groq.com/openai/v1/models", headers={"Authorization": f"Bearer {env('GROQ_API_KEY')}"}, timeout=20)
+    if r.status_code != 200:
+        return f"Groq HTTP {r.status_code}"
+    ids = {m.get("id") for m in r.json().get("data", [])}
+    return None if "whisper-large-v3" in ids else "whisper-large-v3 is not offered to this key"
+
+
+def _openai_live():
+    import requests   # reads the model: free, no tokens used
+    m = _cloud.openai_model()
+    r = requests.get(f"https://api.openai.com/v1/models/{m}", headers={"Authorization": f"Bearer {env('OPENAI_API_KEY')}"}, timeout=20)
+    if r.status_code == 401:
+        return "OpenAI refused the key (HTTP 401)"
+    return None if r.status_code == 200 else f"model {m} not available to this key (HTTP {r.status_code})"
+
+
 def _oauth_fmt():
     return None if env("GOOGLE_OAUTH_CLIENT_ID").endswith(".apps.googleusercontent.com") \
         else "should end with .apps.googleusercontent.com"
@@ -128,8 +149,11 @@ CHECKS = [
           ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"], _rzp_fmt, _rzp_live),
     Check("Razorpay webhook secret", "Payments confirmed even if the browser closes; refunds and disputes", True,
           ["RAZORPAY_WEBHOOK_SECRET"]),
-    Check("Google TTS key", "Chirp 3 HD Hindi voice (Standard)", True, ["GOOGLE_TTS_API_KEY"], None, _chirp_live),
-    Check("Sarvam key", "Fallback voice when Google fails on a line", False, ["SARVAM_API_KEY"]),
+    Check("Groq key", "Transcription (Groq Whisper; use the paid tier for customers)", True, ["GROQ_API_KEY"], None, _groq_live),
+    Check("OpenAI key", "Translation (OpenAI)", _cloud.mt() == "openai", ["OPENAI_API_KEY"], None, _openai_live),
+    Check("Sarvam key", "Voices (Sarvam Bulbul)" if _cloud.tts() == "sarvam" else "Fallback voice when Google fails on a line",
+          _cloud.tts() == "sarvam", ["SARVAM_API_KEY"]),
+    Check("Google TTS key", "Chirp 3 HD voices", _cloud.tts() == "google", ["GOOGLE_TTS_API_KEY"], None, _chirp_live),
     Check("Google sign-in", "Sign in with Google", False, ["GOOGLE_OAUTH_CLIENT_ID"], _oauth_fmt),
     Check("Email (SMTP)", "Email sign-in codes reach real inboxes", True, ["SMTP_HOST", "SMTP_FROM"], None, _smtp_live),
     Check("Seller name and address", "Name and address printed on receipts", True,

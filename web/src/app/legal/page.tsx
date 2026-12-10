@@ -57,9 +57,9 @@ export default function LegalPage() {
                 <h2 className="text-lg font-semibold text-text-primary">Privacy</h2>
                 <p><strong>What we keep.</strong> Your email (and name if you sign in with Google); your sign-in sessions; the videos you upload and the
                     dubs, subtitles and job reports we make; your billing country; payment orders and receipts; your rights confirmations.</p>
-                <p><strong>Who processes it.</strong> To make a dub, parts of your content go to: a speech-to-text service (<em>Groq</em> or this
-                    server&apos;s own Whisper), a translation model (<em>Groq</em>, <em>Google Gemini</em> or similar), and a voice service
-                    (<em>Google Cloud Text-to-Speech</em>, with <em>Sarvam AI</em> as fallback). Payments are handled by <em>Razorpay</em>; we never
+                <p><strong>Who processes it.</strong> To make a dub, parts of your content go to: <em>Groq</em> (speech-to-text: your video&apos;s
+                    audio), <em>OpenAI</em> (translation: the transcript) and <em>Sarvam AI</em> (voice: the translated script). Each one
+                    processes it only to return the result to us. Payments are handled by <em>Razorpay</em>; we never
                     see your card. Finished files may be stored in <Todo>storage provider, e.g. Cloudflare R2</Todo>. Email codes are sent by
                     <Todo>email provider</Todo>.</p>
                 <p><strong>How long.</strong> Uploads not used for a job: <Todo>days</Todo>. Finished dubs and subtitles: <Todo>days, or until you delete them</Todo>.
