@@ -329,6 +329,7 @@ class JobCreateRequest(BaseModel):
     dub_chain: List[str] = []
     enable_manual_review: bool = False
     cloud_only: bool = False           # hosted paid dubs: one provider per step, no GPU, a provider failure fails the job (cloud_stack.py)
+    hindi_style: str = "recap"         # "recap" (desktop recap narration) | "standard" (neutral spoken Hindi; hosted)
     use_whisperx: bool = True          # WhisperX forced alignment for tighter word timestamps (on by default; whisperx installed)
     whisper_gpu_fallback: bool = True  # local Whisper GPU fallback when WhisperX is 'not proper'
     whisper_fallback_model: str = "large-v3"   # fallback model: large-v3 | medium
@@ -3031,6 +3032,7 @@ def _run_job(job: Job, req: JobCreateRequest):
             enable_manual_review=req.enable_manual_review,
             use_whisperx=req.use_whisperx,
             cloud_only=getattr(req, 'cloud_only', False),
+            hindi_style=getattr(req, 'hindi_style', 'recap'),
             whisper_gpu_fallback=getattr(req, 'whisper_gpu_fallback', True),
             whisper_fallback_model=getattr(req, 'whisper_fallback_model', 'large-v3'),
             visual_transforms=getattr(req, 'visual_transforms', True),
@@ -3720,6 +3722,7 @@ def _run_job_split(job: Job, req: JobCreateRequest, voice: str):
             enable_manual_review=req.enable_manual_review,
             use_whisperx=req.use_whisperx,
             cloud_only=getattr(req, 'cloud_only', False),
+            hindi_style=getattr(req, 'hindi_style', 'recap'),
             whisper_gpu_fallback=getattr(req, 'whisper_gpu_fallback', True),
             whisper_fallback_model=getattr(req, 'whisper_fallback_model', 'large-v3'),
             visual_transforms=getattr(req, 'visual_transforms', True),
@@ -3874,6 +3877,7 @@ def _run_job_split(job: Job, req: JobCreateRequest, voice: str):
             enable_manual_review=req.enable_manual_review,
             use_whisperx=req.use_whisperx,
             cloud_only=getattr(req, 'cloud_only', False),
+            hindi_style=getattr(req, 'hindi_style', 'recap'),
             whisper_gpu_fallback=getattr(req, 'whisper_gpu_fallback', True),
             whisper_fallback_model=getattr(req, 'whisper_fallback_model', 'large-v3'),
             visual_transforms=getattr(req, 'visual_transforms', True),
@@ -4757,6 +4761,7 @@ def _run_job_with_srt(job: Job, req: JobCreateRequest, srt_path: Path):
             enable_manual_review=req.enable_manual_review,
             use_whisperx=req.use_whisperx,
             cloud_only=getattr(req, 'cloud_only', False),
+            hindi_style=getattr(req, 'hindi_style', 'recap'),
             whisper_gpu_fallback=getattr(req, 'whisper_gpu_fallback', True),
             whisper_fallback_model=getattr(req, 'whisper_fallback_model', 'large-v3'),
             visual_transforms=getattr(req, 'visual_transforms', True),

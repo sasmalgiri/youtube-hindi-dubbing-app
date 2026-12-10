@@ -45,14 +45,16 @@ def buy(led, acct, pack_id, payment_id):
 
 # ── catalog / arithmetic (§4 "Known arithmetic") ──
 def test_catalog_packs():
-    assert (catalog.pack("std_4h").seconds, catalog.pack("std_4h").price_minor) == (14_400, 40_000)
-    assert (catalog.pack("prem_4h").seconds, catalog.pack("prem_4h").price_minor) == (14_400, 50_000)
-    assert (catalog.pack("std_1h").seconds, catalog.pack("std_1h").price_minor) == (3_600, 10_000)
+    # owner re-price 2026-12-10: ₹500 per hour (v1's ₹100/h sold below the provider cost)
+    assert (catalog.pack("std_4h").seconds, catalog.pack("std_4h").price_minor) == (14_400, 200_000)
+    assert (catalog.pack("prem_4h").seconds, catalog.pack("prem_4h").price_minor) == (14_400, 250_000)
+    assert (catalog.pack("std_1h").seconds, catalog.pack("std_1h").price_minor) == (3_600, 50_000)
+    assert catalog.PRICE_VERSION == "inr-2026-12-v2"
 
 
-def test_fifteen_minutes_standard_one_language_is_25_rupees_before_credits():
+def test_fifteen_minutes_standard_one_language_is_125_rupees_before_credits():
     q = make_quote(account_id="A", source_id="s1", source_duration=900, languages=["hi"], now=NOW)
-    assert q.cash_minor == 2_500 and catalog.fmt_money(q.cash_minor) == "₹25"
+    assert q.cash_minor == 12_500 and catalog.fmt_money(q.cash_minor) == "₹125"
     assert q.standard_seconds == 0 and q.cash_seconds == 900
 
 

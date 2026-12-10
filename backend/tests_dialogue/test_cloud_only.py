@@ -276,6 +276,40 @@ def test_sarvam_uses_the_configured_model_and_speaker(pipe, monkeypatch, tmp_pat
     assert len(out) == 2 and set(sent) == {("bulbul:v2", "anushka")}
 
 
+# ── Hindi style ──────────────────────────────────────────────────────────────
+
+def test_hosted_dubs_use_the_neutral_hindi_style(pipe):
+    assert cloud_stack.request_fields()["hindi_style"] == "standard"
+    pipe.cfg.hindi_style = "standard"
+    system, user = pipe._get_translation_prompt("system"), pipe._get_translation_prompt("user_prefix")
+    assert "नहीं (never नी)" in system and "ADD NOTHING" in system and "आप by default" in system
+    for recap in ("Anime Jeetu", "नहीं→नी", "अबे रुक", "बुड्ढा excited", "story recap"):
+        assert recap not in system + user, recap
+
+
+def test_desktop_keeps_the_recap_style(tmp_path):
+    cfg = PipelineConfig(source="x.mp4", work_dir=tmp_path / "w", output_path=tmp_path / "o.mp4", target_language="hi")
+    p = Pipeline(cfg)
+    assert cfg.hindi_style == "recap" and "Anime Jeetu" in p._get_translation_prompt("system")
+
+
+def test_hindi_style_reaches_the_pipeline_config(monkeypatch, tmp_path):
+    import app
+    seen = {}
+
+    def fake_config(**kw):
+        seen.update(kw)
+        raise RuntimeError("stop after the config")
+    monkeypatch.setattr(app, "PipelineConfig", fake_config)
+    monkeypatch.setattr(app, "OUTPUTS", tmp_path)
+    monkeypatch.setattr(app, "_store", types.SimpleNamespace(save=lambda j: None, delete=lambda i: None))
+    monkeypatch.setattr(app, "_purge_global_caches", lambda: 0)
+    req = app._funded_request("in.mp4", "hi", 5, hosted=True)
+    req.split_duration = 0
+    app._run_job(app.Job(id="hindistyle01"), req)
+    assert seen["hindi_style"] == "standard"
+
+
 # ── sign-off ─────────────────────────────────────────────────────────────────
 
 def test_signoff_is_bound_to_the_hosted_sarvam_voice(monkeypatch, tmp_path):

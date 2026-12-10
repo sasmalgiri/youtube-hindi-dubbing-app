@@ -204,7 +204,7 @@ def test_quote_uses_the_balance_and_the_first_n_minutes(env, media):
     c, uid = env["client"]("a@example.com")
     did = upload(c, media["ok"]).json()["id"]
     q = c.post("/api/quotes", json={"draft_id": did}).json()
-    assert q["interval"] == [0, 91] and q["cash_minor"] == 253          # 91 s at ₹100/h, half-up
+    assert q["interval"] == [0, 91] and q["cash_minor"] == 1_264        # 91 s at ₹500/h, half-up
     grant(env, uid, 3_600, "pay:t1")
     q = c.post("/api/quotes", json={"draft_id": did, "minutes": 1}).json()
     assert q["interval"] == [0, 60] and q["standard_seconds"] == 60 and q["cash_minor"] == 0
@@ -258,7 +258,7 @@ def test_cash_due_is_refused_until_checkout_exists(env, media):
     qid = c.post("/api/quotes", json={"draft_id": did}).json()["id"]
     r = c.post(f"/api/drafts/{did}/submit", json={"quote_id": qid, "idempotency_key": "k1",
                                                   "rights_accepted": True, "rights_version": rights(c)})
-    assert r.status_code == 402 and "₹2.53" in r.json()["detail"]
+    assert r.status_code == 402 and "₹12.64" in r.json()["detail"]
     assert env["runner"].calls == []
 
 

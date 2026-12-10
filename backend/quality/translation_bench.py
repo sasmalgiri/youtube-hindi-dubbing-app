@@ -30,7 +30,7 @@ def load_corpus(path: Path = CORPUS) -> List[Dict]:
     return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
 
 
-def pipeline_translator(engine: str, target: str = "hi") -> Callable[[List[str]], List[str]]:
+def pipeline_translator(engine: str, target: str = "hi", style: str = "standard") -> Callable[[List[str]], List[str]]:
     """Translate a list of English lines with the pipeline's own code path.
     ``openai:<model>`` picks the OpenAI model (e.g. openai:gpt-6.2-astra); OpenAI and
     Groq run exactly as hosted dubs do (cloud-only: no silent switch to another engine)."""
@@ -56,7 +56,7 @@ def pipeline_translator(engine: str, target: str = "hi") -> Callable[[List[str]]
         with tempfile.TemporaryDirectory() as td:
             cfg = PipelineConfig(source="bench.mp4", work_dir=Path(td) / "w", output_path=Path(td) / "o.mp4",
                                  translation_engine=engine, source_language="en", target_language=target,
-                                 cloud_only=engine in ("openai", "groq"))
+                                 cloud_only=engine in ("openai", "groq"), hindi_style=style)
             p = Pipeline(cfg)
             # one segment per line, spaced apart so fragment merging never joins them
             segs = [{"start": i * 10.0, "end": i * 10.0 + 6.0, "text": t} for i, t in enumerate(lines)]
@@ -129,6 +129,8 @@ def main(argv=None, translators: Optional[Dict[str, Callable]] = None) -> int:
     ap = argparse.ArgumentParser(description="Hindi translation benchmark")
     ap.add_argument("--engines", default="groq",
                     help="comma list, e.g. groq,gemini,openai:gpt-4.1-mini,openai:gpt-6.2-astra")
+    ap.add_argument("--style", default="standard", choices=("standard", "recap"),
+                    help="Hindi style: standard (hosted, neutral) or recap (desktop narration)")
     ap.add_argument("--corpus", default=str(CORPUS))
     ap.add_argument("--target", default="hi", help="target language code from languages.py (hi, es, bn, ar, ja, ...)")
     ap.add_argument("--out", default=str(REPORTS))
@@ -143,7 +145,7 @@ def main(argv=None, translators: Optional[Dict[str, Callable]] = None) -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     stem = f"translation_{a.target}_{time.strftime('%Y%m%d_%H%M%S')}"
-    report = {"corpus": Path(a.corpus).stem, "items": len(corpus), "target": a.target,
+    report = {"corpus": Path(a.corpus).stem, "items": len(corpus), "target": a.target, "style": a.style,
               "when": time.strftime("%Y-%m-%d %H:%M:%S"), "runs": runs}
 
     def save():   # after every engine, so a hung provider never loses earlier results
@@ -155,7 +157,7 @@ def main(argv=None, translators: Optional[Dict[str, Callable]] = None) -> int:
             (out / f"{stem}_review_KEY.txt").write_text(rs["key"], encoding="utf-8")
 
     for e in [x.strip() for x in a.engines.split(",") if x.strip()]:
-        tr = (translators or {}).get(e) or pipeline_translator(e, a.target)
+        tr = (translators or {}).get(e) or pipeline_translator(e, a.target, a.style)
         print(f"[bench] {e}: translating {len(corpus)} lines...", flush=True)
         runs.append(run_engine(e, tr, corpus, a.target))
         s = runs[-1]["summary"]

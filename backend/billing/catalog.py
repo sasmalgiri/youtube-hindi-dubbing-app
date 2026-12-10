@@ -1,8 +1,9 @@
-"""The approved Indian catalog (tracker M01).
+"""The approved Indian catalog (tracker M01; owner re-priced 2026-12-10 to cover
+the paid cloud providers: ₹500 per hour, GST-inclusive).
 
-    ₹400 → 14,400 Standard seconds
-    ₹500 → 14,400 Premium seconds (single jobs or batches)
-    ₹100 →  3,600 Standard seconds
+    ₹2,000 → 14,400 Standard seconds
+    ₹2,500 → 14,400 Premium seconds (single jobs or batches)
+    ₹500   →  3,600 Standard seconds
 No renewal, no expiry, no checkout after a calendar boundary (balances persist
 through inactivity).
 
@@ -20,7 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 
-PRICE_VERSION = "inr-2026-11-v1"
+PRICE_VERSION = "inr-2026-12-v2"     # v1 (₹100/h) sold below the provider cost
 CURRENCY = "INR"
 MINOR_PER_MAJOR = {"INR": 100, "USD": 100, "EUR": 100, "GBP": 100}
 SYMBOL = {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£"}
@@ -40,14 +41,14 @@ class Pack:
 
 
 PACKS: Dict[str, Pack] = {p.id: p for p in (
-    Pack("std_4h", STANDARD, 14_400, 40_000),
-    Pack("prem_4h", PREMIUM, 14_400, 50_000),
-    Pack("std_1h", STANDARD, 3_600, 10_000),
+    Pack("std_4h", STANDARD, 14_400, 200_000),
+    Pack("prem_4h", PREMIUM, 14_400, 250_000),
+    Pack("std_1h", STANDARD, 3_600, 50_000),
 )}
 
-# Cash rate for time not covered by credits: ₹100 per base hour
-# (15 min Standard in one language = ₹25 before credits).
-BASE_RATE_MINOR_PER_HOUR = {CURRENCY: 10_000}
+# Cash rate for time not covered by credits: ₹500 per base hour
+# (15 min Standard in one language = ₹125 before credits).
+BASE_RATE_MINOR_PER_HOUR = {CURRENCY: 50_000}
 
 # (style, quality) → base-seconds multiplier as an exact fraction (num, den).
 # Only the approved combination is priced. Add rows when the founder approves
@@ -64,8 +65,8 @@ MULTIPLIERS: Dict[Tuple[str, str], Tuple[int, int]] = {
 # (e.g. "INR,USD"). Pack ids and seconds are the same everywhere; only the
 # price differs. A currency's base rate prices uncovered seconds in quotes.
 PRICE_LISTS: Dict[str, Dict] = {
-    "INR": {"version": PRICE_VERSION, "proposed": False, "base_rate": 10_000,
-            "packs": {"std_4h": 40_000, "prem_4h": 50_000, "std_1h": 10_000}},
+    "INR": {"version": PRICE_VERSION, "proposed": False, "base_rate": 50_000,
+            "packs": {"std_4h": 200_000, "prem_4h": 250_000, "std_1h": 50_000}},
     "USD": {"version": "usd-2026-11-proposed", "proposed": True, "base_rate": 500,
             "packs": {"std_4h": 1_600, "prem_4h": 2_000, "std_1h": 500}},
     "EUR": {"version": "eur-2026-11-proposed", "proposed": True, "base_rate": 450,

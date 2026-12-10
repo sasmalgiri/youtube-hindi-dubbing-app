@@ -84,6 +84,7 @@ def request_fields() -> Dict:
         "enable_tts_verify_retry": False,   # ~70% false flags on Hindi: would pay to re-voice good lines
         "whisper_gpu_fallback": False,
         "cloud_only": True,
+        "hindi_style": "standard",          # neutral, faithful spoken Hindi (the recap style stays on the desktop app)
     }
 
 

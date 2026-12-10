@@ -73,7 +73,7 @@ def test_not_configured_refuses_cleanly(pay, monkeypatch):
 def test_checkout_verify_grants_once_with_receipt(pay):
     c, uid = pay["client"]("a@example.com")
     o = c.post("/api/checkout", json={"pack_id": "std_4h"}).json()
-    assert o["amount_minor"] == 40_000 and o["key_id"] == "rzp_test_dummy"
+    assert o["amount_minor"] == 200_000 and o["key_id"] == "rzp_test_dummy"
     body = {"razorpay_order_id": o["razorpay_order_id"], "razorpay_payment_id": "pay_1",
             "razorpay_signature": sig(o["razorpay_order_id"], "pay_1")}
     r1 = c.post("/api/checkout/verify", json=body).json()
@@ -81,10 +81,10 @@ def test_checkout_verify_grants_once_with_receipt(pay):
     assert r1["status"] == "paid" and r1["receipt_no"] == r2["receipt_no"] and r1["receipt_no"].startswith("VD/")
     assert bal(pay, uid).spendable == 14_400
     # the webhook for the same payment arrives later: no second grant
-    assert hook(c, "payment.captured", captured(o["razorpay_order_id"], "pay_1", 40_000)).status_code == 200
+    assert hook(c, "payment.captured", captured(o["razorpay_order_id"], "pay_1", 200_000)).status_code == 200
     assert bal(pay, uid).spendable == 14_400
     rec = c.get(f"/api/account/receipts/{o['order_id']}")
-    assert rec.status_code == 200 and "₹400" in rec.text and "₹61.02" in rec.text
+    assert rec.status_code == 200 and "₹2,000" in rec.text and "₹305.08" in rec.text
     assert [x["id"] for x in c.get("/api/account/orders").json()] == [o["order_id"]]
     c2, _ = pay["client"]("b@example.com")
     assert c2.get(f"/api/account/receipts/{o['order_id']}").status_code == 404
@@ -104,7 +104,7 @@ def test_forged_signature_and_other_users_order_are_refused(pay):
 def test_webhook_first_then_browser_and_duplicate_events(pay):
     c, uid = pay["client"]("a@example.com")
     o = c.post("/api/checkout", json={"pack_id": "prem_4h"}).json()
-    ev = captured(o["razorpay_order_id"], "pay_9", 50_000)
+    ev = captured(o["razorpay_order_id"], "pay_9", 250_000)
     assert hook(c, "order.paid", ev, eid="evt_1").json()["outcome"] == "granted"
     assert hook(c, "order.paid", ev, eid="evt_1").json()["outcome"].startswith("duplicate")
     assert hook(c, "payment.captured", ev, eid="evt_2").json()["outcome"] == "granted"   # idempotent grant
@@ -117,7 +117,7 @@ def test_webhook_first_then_browser_and_duplicate_events(pay):
 def test_bad_webhook_signature_and_wrong_amount(pay):
     c, uid = pay["client"]("a@example.com")
     o = c.post("/api/checkout", json={"pack_id": "std_1h"}).json()
-    raw = json.dumps({"event": "order.paid", "payload": captured(o["razorpay_order_id"], "p", 10_000)}).encode()
+    raw = json.dumps({"event": "order.paid", "payload": captured(o["razorpay_order_id"], "p", 50_000)}).encode()
     assert c.post("/api/webhooks/razorpay", content=raw, headers={"x-razorpay-signature": "nope"}).status_code == 400
     assert hook(c, "order.paid", captured(o["razorpay_order_id"], "p", 1)).status_code == 409
     assert bal(pay, uid).spendable == 0
@@ -130,7 +130,7 @@ def test_concurrent_verify_and_webhook_one_grant(pay):
             "razorpay_signature": sig(o["razorpay_order_id"], "pay_r")}
     out = []
     ts = [threading.Thread(target=lambda: out.append(c.post("/api/checkout/verify", json=body).status_code)) for _ in range(3)]
-    ts += [threading.Thread(target=lambda i=i: out.append(hook(c, "payment.captured", captured(o["razorpay_order_id"], "pay_r", 10_000), eid=f"e{i}").status_code)) for i in range(3)]
+    ts += [threading.Thread(target=lambda i=i: out.append(hook(c, "payment.captured", captured(o["razorpay_order_id"], "pay_r", 50_000), eid=f"e{i}").status_code)) for i in range(3)]
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert all(s == 200 for s in out), out

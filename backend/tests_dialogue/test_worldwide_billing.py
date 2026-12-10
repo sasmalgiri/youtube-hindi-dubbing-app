@@ -50,7 +50,7 @@ def test_usd_order_has_no_gst_and_says_so(pay, monkeypatch):
     c2, _ = pay["client"]("in@example.com")
     c2.put("/api/account/billing-country", json={"country": "IN"})
     o2 = c2.post("/api/checkout", json={"pack_id": "std_4h"}).json()
-    assert (o2["amount_minor"], o2["currency"], o2["display"]["tax"]) == (40_000, "INR", "₹61.02")
+    assert (o2["amount_minor"], o2["currency"], o2["display"]["tax"]) == (200_000, "INR", "₹305.08")
     # preview another country without changing the account
     assert c2.get("/api/catalog?country=DE").json()["on_sale"] is False
 
