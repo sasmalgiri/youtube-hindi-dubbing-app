@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import Sidebar from '@/components/Sidebar';
 
 export const metadata: Metadata = {
-    title: 'VoiceDub',   // desktop.py FRONTEND_TITLE identifies our server by this; keep them equal
+    title: 'VideoDub',   // desktop.py FRONTEND_TITLE identifies our server by this; keep them equal
     description: 'Dub your videos into other languages with AI translation and voices.',
 };
 

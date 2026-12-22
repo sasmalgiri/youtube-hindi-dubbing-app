@@ -159,7 +159,8 @@ _M: List[Module] = [
 
     # Processing options
     Module("option.multi_speaker", "option", "Multi-speaker voices", "One voice per detected speaker.",
-           fields=(("multi_speaker", True),), why="cloud-only launch: speaker detection needs a GPU"),
+           hosted=True, fields=(("multi_speaker", True),),
+           why="hosted: same price; speaker detection runs on this PC's GPU (owner 2026-12-22)"),
     Module("option.mix_original", "option", "Mix original background", "Keep the original music/effects under the dub.",
            fields=(("mix_original", True),), why="cloud-only launch: music separation (Demucs) needs a GPU"),
     Module("option.step_by_step", "option", "Step-by-step review", "Pause after transcription and translation.",

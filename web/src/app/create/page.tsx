@@ -23,8 +23,13 @@ export default function CreatePage() {
     const auth = useAuth();
     const [draft, setDraft] = useState<DraftInfo | null>(null);
     const [batchOn, setBatchOn] = useState(false);
+    const [multiOn, setMultiOn] = useState(false);
+    const [voices, setVoices] = useState<'one' | 'per_speaker'>('one');
     useEffect(() => {
-        getFeatures().then((f) => setBatchOn(f.modules.some((m) => m.id === 'input.premium_batch' && m.on))).catch(() => setBatchOn(false));
+        getFeatures().then((f) => {
+            setBatchOn(f.modules.some((m) => m.id === 'input.premium_batch' && m.on));
+            setMultiOn(f.modules.some((m) => m.id === 'option.multi_speaker' && m.on));
+        }).catch(() => { setBatchOn(false); setMultiOn(false); });
     }, []);
     const [uploading, setUploading] = useState(false);
     const [uploadPct, setUploadPct] = useState<number | null>(null);
@@ -77,7 +82,7 @@ export default function CreatePage() {
         if (!draft) return;
         setBusy(true); setError(null);
         try {
-            const q = await getQuote({ draft_id: draft.id, languages: [target], minutes: mode === 'full' ? 0 : minutes, style: 'dialogue', quality: 'standard' });
+            const q = await getQuote({ draft_id: draft.id, languages: [target], minutes: mode === 'full' ? 0 : minutes, style: multiOn && voices === 'per_speaker' ? 'multi_speaker' : 'dialogue', quality: 'standard' });
             submitKey.current = newKey();
             setQuote(q);
         } catch (e) { setError(e instanceof Error ? e.message : 'Could not price this job'); }
@@ -167,8 +172,21 @@ export default function CreatePage() {
                             ))}
                         </select>
                     </div>
-                    <div><p className="text-xs text-text-muted">Style · Quality</p><p className="text-text-primary">Single-voice dialogue · Standard</p>
-                        <p className="text-[11px] text-text-muted">Storytelling, multi-speaker and Highest Quality are not on sale yet.</p></div>
+                    {multiOn ? (
+                        <fieldset>
+                            <legend className="text-xs text-text-muted">Voices · same price</legend>
+                            <label className="flex items-center gap-2 text-sm text-text-primary">
+                                <input type="radio" name="voices" checked={voices === 'one'} onChange={() => { setVoices('one'); setQuote(null); }} /> One voice
+                            </label>
+                            <label className="flex items-center gap-2 text-sm text-text-primary">
+                                <input type="radio" name="voices" checked={voices === 'per_speaker'} onChange={() => { setVoices('per_speaker'); setQuote(null); }} /> A voice per speaker
+                            </label>
+                            <p className="text-[11px] text-text-muted">Per speaker: each person gets their own male or female Hindi voice. Adds a minute or two. If speakers can&apos;t be told apart, you get one voice.</p>
+                        </fieldset>
+                    ) : (
+                        <div><p className="text-xs text-text-muted">Style · Quality</p><p className="text-text-primary">Single-voice dialogue · Standard</p>
+                            <p className="text-[11px] text-text-muted">Storytelling, multi-speaker and Highest Quality are not on sale yet.</p></div>
+                    )}
                 </div>
                 <button type="button" onClick={price} disabled={!draft || busy} className="btn-primary px-5 py-2 text-sm">Get price</button>
             </section>

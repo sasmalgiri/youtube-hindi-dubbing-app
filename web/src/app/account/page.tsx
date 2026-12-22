@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { COUNTRIES, setBillingCountry, deleteAccount, getDeletionPlan, type DeletionPlan, getBalance, getCatalog, getOrders, getSessions, receiptUrl, revokeSession, signOut, signOutEverywhere, startCheckout, verifyCheckout, type CatalogInfo, type CreditBalance, type OrderInfo, type SessionInfo } from '@/lib/api';
 import { refreshAuth, useAuth } from '@/hooks/useAuth';
+import { BRAND } from '@/lib/brand';
 
 type RzpResponse = { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string };
 type RzpInstance = { open: () => void; on: (e: string, f: (r: { error?: { description?: string } }) => void) => void };
@@ -70,7 +71,7 @@ export default function AccountPage() {
             await loadRazorpay(catalog?.checkout.script_url);
             const rz = new window.Razorpay!({
                 key: o.key_id, order_id: o.razorpay_order_id, amount: o.amount_minor, currency: o.currency,
-                name: 'VoiceDub', description: `${o.display.time} prepaid time`, prefill: o.prefill,
+                name: BRAND, description: `${o.display.time} prepaid time`, prefill: o.prefill,
                 handler: async (r: RzpResponse) => {
                     try {
                         const done = await verifyCheckout(r);

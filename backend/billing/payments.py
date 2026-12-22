@@ -343,7 +343,7 @@ class PaymentStore:
 
 def receipt_html(o: Dict[str, Any], buyer_email: str) -> str:
     import html
-    seller = html.escape(os.environ.get("VOICEDUB_SELLER_NAME", "VoiceDub"))
+    seller = html.escape(os.environ.get("VOICEDUB_SELLER_NAME", "VideoDub"))
     gstin = html.escape(os.environ.get("VOICEDUB_SELLER_GSTIN", ""))
     addr = html.escape(os.environ.get("VOICEDUB_SELLER_ADDRESS", ""))
     when = time.strftime("%d %b %Y %H:%M IST", time.gmtime((o["paid_at"] or 0) + 19_800))

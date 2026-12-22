@@ -67,6 +67,7 @@ STYLES = ("dialogue", "narration", "multi_speaker")
 QUALITIES = ("standard", "highest")
 MULTIPLIERS: Dict[Tuple[str, str], Tuple[int, int]] = {
     ("dialogue", "standard"): (1, 1),
+    ("multi_speaker", "standard"): (1, 1),   # a voice per speaker, same price (owner 2026-12-22)
 }
 
 # Price lists per currency (worldwide release). INR is the approved list

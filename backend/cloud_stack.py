@@ -49,6 +49,14 @@ def sarvam_model() -> str:
     return _env("SARVAM_TTS_MODEL", "bulbul:v3")
 
 
+# Hosted "a voice per speaker": distinct Sarvam bulbul:v3 voices per gender,
+# most-distinct first. The first of each list is the signed-off main voice.
+SARVAM_POOL = {
+    "male": ("shubh", "aditya", "rahul", "amit", "varun", "kabir"),
+    "female": ("ishita", "priya", "neha", "kavya", "shreya", "simran"),
+}
+
+
 def sarvam_speaker() -> str:
     return _env("SARVAM_SPEAKER", "shubh")
 

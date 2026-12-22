@@ -149,7 +149,7 @@ class AlertSink:
                 rec = {**a, "at": int(now), "emailed": False}
                 if self.send and self.to:
                     try:
-                        self.send(self.to, f"[VoiceDub {a['level']}] {a['text']}", a["text"])
+                        self.send(self.to, f"[VideoDub {a['level']}] {a['text']}", a["text"])
                         rec["emailed"] = True
                     except Exception as e:
                         rec["email_error"] = str(e)[:200]

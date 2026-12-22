@@ -2086,6 +2086,11 @@ class Pipeline:
         for s in ranges:
             genders.setdefault(s, self._default_voice_gender())
 
+        if getattr(self.cfg, "cloud_only", False) and embs:
+            n = self._merge_same_person(ranges, genders, speech, embs)
+            if n:
+                self._report(step, 0.975, f"Merged {n} speaker(s) that sound like the same person")
+
         bank = getattr(self, "_speaker_bank", None)
         if bank is not None:
             ranges, genders, speech = self._match_speaker_bank(bank, ranges, genders, speech, embs)
@@ -2095,6 +2100,46 @@ class Pipeline:
             f"{s}={genders[s]} ({speech[s]:.0f}s)"
             for s in sorted(ranges, key=lambda k: -speech[k])))
         return genders, ranges
+
+    # Hosted "a voice per speaker": two same-gender clusters closer than this
+    # (cosine distance of voice fingerprints) are treated as one person. A
+    # paying customer hearing one person switch voices is worse than two
+    # similar people sharing one voice, so this leans towards merging.
+    HOSTED_SAME_PERSON_DIST = 0.55
+
+    def _merge_same_person(self, ranges, genders, speech, embs) -> int:
+        """Fold same-gender speakers whose fingerprints are close into the more
+        talkative one (in place). Returns how many were folded."""
+        import numpy as _np
+
+        def _d(a, b):
+            a, b = _np.asarray(a, dtype=float), _np.asarray(b, dtype=float)
+            return 1.0 - float(a @ b / (_np.linalg.norm(a) * _np.linalg.norm(b) + 1e-9))
+
+        merged = 0
+        while True:
+            best = None
+            spk = [s for s in ranges if s in embs]
+            for i, a in enumerate(spk):
+                for b in spk[i + 1:]:
+                    if genders.get(a) != genders.get(b):
+                        continue
+                    d = _d(embs[a], embs[b])
+                    print(f"[Speakers] {a}~{b} ({genders.get(a)}) distance {d:.3f}", flush=True)
+                    if d < self.HOSTED_SAME_PERSON_DIST and (best is None or d < best[0]):
+                        best = (d, a, b)
+            if best is None:
+                return merged
+            _, a, b = best
+            keep, drop = (a, b) if speech.get(a, 0) >= speech.get(b, 0) else (b, a)
+            w1, w2 = speech.get(keep, 0.0), speech.get(drop, 0.0)
+            embs[keep] = list((_np.asarray(embs[keep]) * w1 + _np.asarray(embs[drop]) * w2) / max(w1 + w2, 1e-9))
+            ranges[keep] = sorted(ranges[keep] + ranges.pop(drop))
+            speech[keep] = w1 + w2
+            speech.pop(drop, None)
+            genders.pop(drop, None)
+            embs.pop(drop, None)
+            merged += 1
 
     def _dominant_speaker(self, t0: float, t1: float, min_share: float = 0.6) -> Optional[str]:
         """The speaker whose diarized turns cover most of [t0, t1], or None when no
@@ -2466,6 +2511,32 @@ class Pipeline:
             DEFAULT_VOICES.get(self.cfg.target_language, "")}
         return "ishita" if _base_voice(edge_voice) in {_base_voice(v) for v in female} else "shubh"
 
+    def _hosted_sarvam_speaker(self, seg: Dict) -> str:
+        """Hosted Sarvam voice for a line: the signed-off voice for a one-voice
+        dub; with speakers detected, each speaker keeps its own distinct voice
+        of its gender (most talkative first gets the main voice of that gender)."""
+        import cloud_stack
+        default = cloud_stack.sarvam_speaker()
+        genders = getattr(self, "_speaker_genders", None) or {}
+        spk = seg.get("speaker_id")
+        if not getattr(self, "_voice_map", None) or not genders or spk not in genders:
+            return default
+        cast = getattr(self, "_hosted_cast", None)
+        if cast is None:
+            speech = getattr(self, "_speaker_speech_sec", None) or {}
+            pools = {g: [v for v in vs] for g, vs in cloud_stack.SARVAM_POOL.items()}
+            if default in pools["female"]:
+                pools["female"].remove(default); pools["female"].insert(0, default)
+            elif default in pools["male"]:
+                pools["male"].remove(default); pools["male"].insert(0, default)
+            cast, used = {}, {"male": 0, "female": 0}
+            for s in sorted(genders, key=lambda s: (-speech.get(s, 0.0), s)):
+                g = "male" if genders[s] == "male" else "female"
+                cast[s] = pools[g][used[g] % len(pools[g])]
+                used[g] += 1
+            self._hosted_cast = cast
+        return cast.get(spk, default)
+
     def _sarvam_speaker_for_seg(self, seg: Dict) -> str:
         """Sarvam speaker for a segment, matching its speaker's voice gender."""
         return self._sarvam_speaker_for_voice(self._voice_for_segment(seg))
@@ -2804,6 +2875,7 @@ class Pipeline:
 
         # Multi-speaker diarization (runs within "transcribe" step progress 82-98%)
         self._voice_map = None
+        self._hosted_cast = None
         if self.cfg.multi_speaker:
             # 16 kHz mono (what pyannote/wav2vec2 use) — 6x less RAM than the
             # 48 kHz stereo audio_raw on long videos.
@@ -11188,7 +11260,7 @@ class Pipeline:
                         json={
                             "text": text,
                             "target_language_code": lang_code,
-                            "speaker": cloud_stack.sarvam_speaker() if cloud else self._sarvam_speaker_for_seg(seg),
+                            "speaker": self._hosted_sarvam_speaker(seg) if cloud else self._sarvam_speaker_for_seg(seg),
                             "model": sarvam_model,
                             "pace": 1.0,
                             "temperature": 0.6,

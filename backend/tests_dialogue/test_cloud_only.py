@@ -69,9 +69,12 @@ def test_hosted_paid_request_passes_the_module_switches(monkeypatch):
     assert req.cloud_only and req.translation_engine == "openai" and req.use_sarvam_bulbul and not req.use_edge_tts
     assert features.job_refusal(req, "upload") is None
     # GPU-only options are off in hosted by default
-    for m in ("asr.large-v3", "asr.whisperx", "option.multi_speaker", "option.mix_original",
+    for m in ("asr.large-v3", "asr.whisperx", "option.mix_original",
               "pipeline.hindi_dialogue", "option.revoice"):
         assert not features.is_on(m, "hosted"), m
+    # A voice per speaker is sold at the same price (diarization on this PC's GPU)
+    assert features.is_on("option.multi_speaker", "hosted")
+    assert features.job_refusal(app._funded_request("in.mp4", "hi", 5, hosted=True, multi_speaker=True), "upload") is None
     assert features.is_on("mt.openai", "hosted") and features.is_on("tts.sarvam", "hosted")
 
 

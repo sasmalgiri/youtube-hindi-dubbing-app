@@ -1304,6 +1304,8 @@ def create_quote(body: QuoteRequest, request: Request):
     owner = _require_owner(request)
     if body.minutes < 0 or body.minutes > 24 * 60:
         raise HTTPException(status_code=422, detail="minutes must be 0 (full video) or a positive number")
+    if body.style == "multi_speaker" and not _features.is_on("option.multi_speaker"):
+        raise HTTPException(status_code=422, detail="A voice per speaker is not available yet")
     led = _ledger()
     try:
         available = led.spendable(_account_key(owner))
@@ -1380,7 +1382,8 @@ def submit_draft(draft_id: str, body: SubmitRequest, request: Request):
         # for N languages used to charge for N and dub only the first).
         for i, ln in enumerate(lines):
             jid = job_id if i == 0 else uuid.uuid4().hex[:12]
-            req = _funded_request(d["path"], ln["language"], int(q.get("minutes") or 0), hosted)
+            req = _funded_request(d["path"], ln["language"], int(q.get("minutes") or 0), hosted,
+                                  multi_speaker=q.get("style") == "multi_speaker")
             msg = _features.job_refusal(req, "upload")
             if msg:
                 raise _submission.SubmitError(msg, 400)
@@ -1430,16 +1433,18 @@ def submit_draft(draft_id: str, body: SubmitRequest, request: Request):
             "queue_position": q_.position(job_id)}
 
 
-def _funded_request(path: str, language: str, minutes: int, hosted: bool) -> "JobCreateRequest":
+def _funded_request(path: str, language: str, minutes: int, hosted: bool,
+                    multi_speaker: bool = False) -> "JobCreateRequest":
     """The pipeline request for a paid dub. Hosted: the cloud-only stack from
     cloud_stack.py (one provider per step, no GPU, no Edge). Local: as before."""
     if hosted:
+        fields = dict(_cloud_stack.request_fields(), multi_speaker=bool(multi_speaker))
         return JobCreateRequest(url=path, source_language="en", target_language=language, dub_duration=minutes,
-                                visual_transforms=False, **_cloud_stack.request_fields())
+                                visual_transforms=False, **fields)
     return JobCreateRequest(url=path, source_language="en", target_language=language, dub_duration=minutes,
                             use_edge_tts=_features.is_on("tts.edge"),
                             use_google_tts=(not _features.is_on("tts.edge")) and _features.is_on("tts.google"),
-                            multi_speaker=False, visual_transforms=True)
+                            multi_speaker=bool(multi_speaker), visual_transforms=True)
 
 
 def _release_all(acct: str, job_ids) -> None:
@@ -1618,7 +1623,8 @@ def _start_batch_child(owner, acct, child, batch_id, rights_version) -> str:
         raise _submission.SubmitError("This batch was priced before a fix; price the batch again", 409)
     d = st.draft(child["draft_id"], owner)
     hosted = _features.profile() == "hosted"
-    req = _funded_request(d["path"], q["languages"][0], int(q.get("minutes") or 0), hosted)
+    req = _funded_request(d["path"], q["languages"][0], int(q.get("minutes") or 0), hosted,
+                          multi_speaker=q.get("style") == "multi_speaker")
     msg = _features.job_refusal(req, "upload")
     if msg:
         raise _submission.SubmitError(msg, 400)
@@ -7166,7 +7172,7 @@ if __name__ == "__main__":
         )
         sys.exit(1)
 
-    print(f"[LAUNCH] Starting VoiceDub backend on http://{host}:{port}", flush=True)
+    print(f"[LAUNCH] Starting VideoDub backend on http://{host}:{port}", flush=True)
     print(f"[LAUNCH] Log file: {log_path}", flush=True)
 
     try:
