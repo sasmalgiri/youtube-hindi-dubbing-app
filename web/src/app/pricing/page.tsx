@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -21,6 +21,7 @@ const FAQ: [string, string][] = [
 
 export default function PricingPage() {
     const { user } = useAuth();
+    const signedIn = !!user;
     const [country, setCountry] = useState('');
     const [cat, setCat] = useState<CatalogInfo | null>(null);
     const [langs, setLangs] = useState<LanguageInfo[]>([]);
@@ -79,6 +80,9 @@ export default function PricingPage() {
                                     <p className="text-2xl font-semibold text-text-primary">{p.display!.price}</p>
                                     <p className="text-sm">{p.display!.time} of video</p>
                                     <p className="text-[11px] text-text-muted">{p.display!.tax_label}: {p.display!.tax}</p>
+                                    <Link href={signedIn ? '/account#buy' : '/signin'} className="btn-primary block text-center mt-2 py-1.5 text-sm">
+                                        {signedIn ? 'Buy' : 'Sign in to buy'}
+                                    </Link>
                                 </div>
                             ))}
                         </div>
@@ -110,7 +114,7 @@ export default function PricingPage() {
             </section>
 
             <footer className="text-xs text-text-muted border-t border-border pt-4 flex gap-4">
-                <Link href="/legal">Terms · Refunds · Privacy</Link>
+                <Link href="/legal">Terms Â· Refunds Â· Privacy</Link>
             </footer>
         </main>
     );
