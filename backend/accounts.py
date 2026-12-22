@@ -18,6 +18,7 @@ this PC until the owner assigns them (``python -m accounts assign-legacy``).
 """
 from __future__ import annotations
 
+import email.utils
 import hashlib
 import hmac
 import os
@@ -128,6 +129,10 @@ def send_code_email(to: str, code: str) -> None:
     msg["Subject"] = f"Your sign-in code: {code}"
     msg["From"] = os.environ["SMTP_FROM"]
     msg["To"] = to
+    # Without Date and Message-ID (smtplib adds neither) Gmail files the code under spam.
+    msg["Date"] = email.utils.formatdate(localtime=True)
+    sender_domain = email.utils.parseaddr(msg["From"])[1].rpartition("@")[2] or None
+    msg["Message-ID"] = email.utils.make_msgid(domain=sender_domain)
     msg.set_content(f"Your sign-in code is {code}. It expires in 10 minutes.\n\n"
                     f"If you did not ask for this code, ignore this email.")
     port = int(os.environ.get("SMTP_PORT") or 587)
