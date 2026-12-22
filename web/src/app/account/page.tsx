@@ -143,7 +143,8 @@ export default function AccountPage() {
             </section>
 
             <section className="glass-card p-4" id="buy" data-testid="buy">
-                <h2 className="text-sm font-semibold text-text-primary mb-3">Buy prepaid time</h2>
+                <h2 className="text-sm font-semibold text-text-primary mb-1">Buy prepaid time</h2>
+                <p className="text-xs text-text-muted mb-3"><Link href="/pricing#included" className="text-primary hover:underline">What every pack includes →</Link></p>
                 <label className="flex items-center gap-2 text-xs text-text-muted mb-3">Billing country
                     <select aria-label="Billing country" value={catalog?.country || 'IN'}
                         className="rounded bg-white/5 border border-white/10 px-2 py-1 text-xs text-text-primary"

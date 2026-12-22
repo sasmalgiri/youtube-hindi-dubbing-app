@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -79,6 +79,7 @@ export default function PricingPage() {
                                     <p className="text-xs uppercase tracking-wider text-text-muted">{p.credit_type}</p>
                                     <p className="text-2xl font-semibold text-text-primary">{p.display!.price}</p>
                                     <p className="text-sm">{p.display!.time} of video</p>
+                                    <p className="text-[11px] text-text-muted">Includes everything listed below</p>
                                     <p className="text-[11px] text-text-muted">{p.display!.tax_label}: {p.display!.tax}</p>
                                     <Link href={signedIn ? '/account#buy' : '/signin'} className="btn-primary block text-center mt-2 py-1.5 text-sm">
                                         {signedIn ? 'Buy' : 'Sign in to buy'}
@@ -87,6 +88,31 @@ export default function PricingPage() {
                             ))}
                         </div>
                         <p className="text-xs text-text-muted">{cat.tax.note}</p>
+                        <div id="included" className="grid sm:grid-cols-2 gap-3 pt-2" data-testid="included">
+                            <div className="rounded-xl border border-border bg-card/40 p-4">
+                                <h3 className="text-sm font-semibold text-text-primary mb-2">Every pack includes</h3>
+                                <ul className="text-sm space-y-1.5 list-disc ml-5">
+                                    <li>English → Hindi dubbing of videos you own: upload MP4, MOV, MKV, WEBM or audio, up to 2 GB per file</li>
+                                    <li>1 hour = 1 hour of source video in one language. Dub the full video or only the first N minutes, and pay only for those</li>
+                                    <li>Speech-to-text, translation fitted to the original timing, in natural, neutral Hindi</li>
+                                    <li>One voice, or a separate male/female voice per speaker, at the same price</li>
+                                    <li>Download the dubbed video and a subtitle file (SRT)</li>
+                                    <li>Exact price shown before every dub; your time never expires</li>
+                                    <li>Failed dubs cost nothing: the held time returns to your balance automatically</li>
+                                    <li>GST invoice for every purchase</li>
+                                </ul>
+                            </div>
+                            <div className="rounded-xl border border-border bg-card/40 p-4">
+                                <h3 className="text-sm font-semibold text-text-primary mb-2">Not included yet</h3>
+                                <ul className="text-sm space-y-1.5 list-disc ml-5">
+                                    <li>Original background music and sound effects: the dub replaces the whole soundtrack with the Hindi voice</li>
+                                    <li>Cloning the original speaker&apos;s voice, and lip-sync</li>
+                                    <li>YouTube links: upload the file (download it from YouTube Studio)</li>
+                                    <li>Languages other than Hindi, and dubbing into English</li>
+                                </ul>
+                                <p className="text-xs text-text-muted mt-3">AI translation and voices can make mistakes: please watch your dub before you publish it.</p>
+                            </div>
+                        </div>
                     </>
                 )}
             </section>
