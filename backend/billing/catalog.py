@@ -46,6 +46,16 @@ PACKS: Dict[str, Pack] = {p.id: p for p in (
     Pack("std_1h", STANDARD, 3_600, 50_000),
 )}
 
+# Packs not sold right now (they stay defined so balances and receipts already
+# issued keep working). Owner 2026-12-22: launch sells Standard only; Premium
+# was the same dub for more money (it only unlocked batches).
+OFF_SALE = frozenset({"prem_4h"})
+
+
+def on_sale(pack_id: str) -> bool:
+    return pack_id in PACKS and pack_id not in OFF_SALE
+
+
 # Cash rate for time not covered by credits: ₹500 per base hour
 # (15 min Standard in one language = ₹125 before credits).
 BASE_RATE_MINOR_PER_HOUR = {CURRENCY: 50_000}

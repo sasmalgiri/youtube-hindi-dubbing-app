@@ -39,7 +39,7 @@ export default function PricingPage() {
         <main className="max-w-4xl mx-auto px-4 py-10 space-y-12 text-text-secondary">
             <section className="text-center space-y-4">
                 <h1 className="text-3xl sm:text-4xl font-semibold text-text-primary">Dub your videos into other languages</h1>
-                <p className="max-w-2xl mx-auto">{BRAND} transcribes your video, translates it to fit the timing, voices every speaker and gives you
+                <p className="max-w-2xl mx-auto">{BRAND} transcribes your video, translates it to fit the timing, voices it in natural Hindi and gives you
                     the dubbed video and subtitles. You review it before you publish.</p>
                 <div className="flex justify-center gap-3">
                     <Link href={start} className="btn-primary px-5 py-2 text-sm">{user ? 'Start a dub' : 'Sign in to start'}</Link>

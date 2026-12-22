@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { getDraft, getLanguages, getQuote, getRights, submitDraft, uploadDraft, type DraftInfo, type LanguageInfo, type QuoteInfo } from '@/lib/api';
+import { getDraft, getFeatures, getLanguages, getQuote, getRights, submitDraft, uploadDraft, type DraftInfo, type LanguageInfo, type QuoteInfo } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 
 const DRAFT_KEY = 'voicedub.create.draft';
@@ -22,6 +22,10 @@ export default function CreatePage() {
     const router = useRouter();
     const auth = useAuth();
     const [draft, setDraft] = useState<DraftInfo | null>(null);
+    const [batchOn, setBatchOn] = useState(false);
+    useEffect(() => {
+        getFeatures().then((f) => setBatchOn(f.modules.some((m) => m.id === 'input.premium_batch' && m.on))).catch(() => setBatchOn(false));
+    }, []);
     const [uploading, setUploading] = useState(false);
     const [uploadPct, setUploadPct] = useState<number | null>(null);
     const [mode, setMode] = useState<'full' | 'first'>('full');
@@ -102,7 +106,7 @@ export default function CreatePage() {
                 <Link href="/" className="text-xs text-text-muted hover:text-text-primary">← Back</Link>
                 <h1 className="text-2xl font-semibold text-text-primary mt-1">New dub</h1>
                 <p className="text-sm text-text-muted mt-1">Upload your own video, see the exact price, then start. English → Hindi, one voice.</p>
-                <Link href="/create/batch" className="text-xs text-primary hover:underline">Several videos? Use a Premium batch →</Link>
+                {batchOn && <Link href="/create/batch" className="text-xs text-primary hover:underline">Several videos? Use a Premium batch →</Link>}
             </div>
 
             {/* 1. upload */}

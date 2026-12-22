@@ -59,7 +59,9 @@ def captured(order, pid, amount):
 def test_catalog_lists_packs_and_checkout_state(pay):
     c, _ = pay["client"]("a@example.com")
     cat = c.get("/api/catalog").json()
-    assert {p["id"] for p in cat["packs"]} == {"std_4h", "prem_4h", "std_1h"}
+    # launch sells Standard only (owner 2026-12-22); Premium stays defined but off sale
+    assert {p["id"] for p in cat["packs"]} == {"std_4h", "std_1h"}
+    assert c.post("/api/checkout", json={"pack_id": "prem_4h"}).status_code == 404
     assert cat["checkout"] == {"configured": True, "test_mode": True, "simulated": False,
                                "script_url": "https://checkout.razorpay.com/v1/checkout.js"}
 
@@ -103,15 +105,15 @@ def test_forged_signature_and_other_users_order_are_refused(pay):
 
 def test_webhook_first_then_browser_and_duplicate_events(pay):
     c, uid = pay["client"]("a@example.com")
-    o = c.post("/api/checkout", json={"pack_id": "prem_4h"}).json()
-    ev = captured(o["razorpay_order_id"], "pay_9", 250_000)
+    o = c.post("/api/checkout", json={"pack_id": "std_4h"}).json()
+    ev = captured(o["razorpay_order_id"], "pay_9", 200_000)
     assert hook(c, "order.paid", ev, eid="evt_1").json()["outcome"] == "granted"
     assert hook(c, "order.paid", ev, eid="evt_1").json()["outcome"].startswith("duplicate")
     assert hook(c, "payment.captured", ev, eid="evt_2").json()["outcome"] == "granted"   # idempotent grant
     body = {"razorpay_order_id": o["razorpay_order_id"], "razorpay_payment_id": "pay_9",
             "razorpay_signature": sig(o["razorpay_order_id"], "pay_9")}
     assert c.post("/api/checkout/verify", json=body).json()["status"] == "paid"
-    assert bal(pay, uid, "premium").spendable == 14_400
+    assert bal(pay, uid, "standard").spendable == 14_400
 
 
 def test_bad_webhook_signature_and_wrong_amount(pay):

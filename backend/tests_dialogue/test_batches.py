@@ -1,7 +1,25 @@
 """W8: Premium batches as server records (S04, M06, T11 'failed batch child at final Premium second')."""
 import threading
 
+import pytest
+
 from tests_dialogue.test_submission import balance, env, media, rights, upload, wait_closed  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def _batches_on(env):
+    """Launch sells Standard only, so hosted batches start switched off; these tests
+    cover the feature as it works when the owner switches it back on."""
+    env["app"]._features.set_state("input.premium_batch", True)
+
+
+def test_launch_sells_standard_only(env):
+    from billing import catalog
+    app = env["app"]
+    app._features.set_state("input.premium_batch", False)
+    c, _ = env["client"]("p@example.com")
+    assert c.get("/api/batches").status_code == 404
+    assert not catalog.on_sale("prem_4h") and catalog.on_sale("std_1h") and catalog.on_sale("std_4h")
 
 
 def grant_premium(env, uid, seconds, key):

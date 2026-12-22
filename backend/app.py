@@ -890,6 +890,8 @@ def get_catalog(request: Request, country: Optional[str] = None):
     rule = tax.rule(cc)
     packs = []
     for p in catalog.PACKS.values():
+        if not catalog.on_sale(p.id):
+            continue
         item = {"id": p.id, "credit_type": p.credit_type, "seconds": p.seconds}
         if cur:
             price = catalog.pack_price(p.id, cur)

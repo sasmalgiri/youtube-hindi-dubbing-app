@@ -169,6 +169,8 @@ class PaymentStore:
             p = catalog.pack(pack_id)
         except KeyError:
             raise PaymentError("Unknown pack", 404)
+        if not catalog.on_sale(p.id):
+            raise PaymentError("This pack is not on sale", 404)
         cc = (country or "IN").upper()
         currency = catalog.sale_currency(cc)
         if currency is None:

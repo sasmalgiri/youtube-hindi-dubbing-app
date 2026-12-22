@@ -77,7 +77,7 @@ _M: List[Module] = [
            hosted=True, routes=(("POST", "/api/checkout"), ("POST", "/api/checkout/verify"),
                                 ("POST", "/api/webhooks/razorpay"))),
     Module("input.premium_batch", "input", "Premium batch", "Several uploads in one server-side batch, funded by Premium time.",
-           hosted=True, routes=(("GET", "/api/batches"), ("POST", "/api/batches"), ("GET", "/api/batches/{id}"),
+           hosted=False, why="launch: Premium time is not on sale (owner 2026-12-22)", routes=(("GET", "/api/batches"), ("POST", "/api/batches"), ("GET", "/api/batches/{id}"),
                                 ("POST", "/api/batches/{id}/submit"), ("POST", "/api/batches/{id}/retry-failed"))),
     Module("input.narration", "input", "Narration style",
            "A Hindi narrator retells the scenes in order at their original times; edit, approve, then voice the exact SRT.",

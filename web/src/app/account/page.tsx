@@ -124,9 +124,9 @@ export default function AccountPage() {
 
             <section className="glass-card p-4">
                 <h2 className="text-sm font-semibold text-text-primary mb-3">Prepaid time</h2>
-                <p className="text-xs text-text-muted mb-3">Time never expires. Standard time is used first for single jobs; batches use Premium time only.</p>
+                <p className="text-xs text-text-muted mb-3">Time never expires.</p>
                 <div className="grid grid-cols-2 gap-3">
-                    {(['standard', 'premium'] as const).map((t) => (
+                    {(['standard', 'premium'] as const).filter((t) => t === 'standard' || (!!balance && (balance.premium.spendable_seconds + balance.premium.reserved_seconds + balance.premium.debt_seconds) > 0)).map((t) => (
                         <div key={t} className="rounded-lg border border-white/10 p-3">
                             <p className="text-xs text-text-muted capitalize">{t}</p>
                             <p className="text-xl font-semibold text-text-primary">{balance ? fmtTime(balance[t].spendable_seconds) : '…'}</p>
