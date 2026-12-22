@@ -7201,6 +7201,7 @@ class Pipeline:
         import cloud_stack
         client = OpenAI(api_key=api_key, timeout=120)
         model_name = cloud_stack.openai_model()
+        self._openai_fixed_temperature = False
 
         batch_size = 30
         total_batches = (len(segments) + batch_size - 1) // batch_size
@@ -7217,21 +7218,40 @@ class Pipeline:
             retries = 4 if getattr(self.cfg, "cloud_only", False) else 3
             success = False
             best = None   # by-number lines; a reply that skips a line is re-requested
+            last_error = ""
             for attempt in range(retries):
                 try:
+                    extra = {} if self._openai_fixed_temperature else {"temperature": 0.3}
                     response = client.chat.completions.create(
                         model=model_name,
                         messages=[
                             {"role": "system", "content": system_msg},
                             {"role": "user", "content": user_msg},
                         ],
-                        temperature=0.3,
+                        **extra,
                     )
                     text = response.choices[0].message.content or ""
                     best = self._parse_numbered_strict(text, batch)
                     success = True
                     break
                 except Exception as e:
+                    last_error = str(e) or type(e).__name__
+                    if "temperature" in last_error and not self._openai_fixed_temperature:
+                        # Newer models (gpt-6.x) only accept their default temperature.
+                        self._openai_fixed_temperature = True
+                        try:
+                            response = client.chat.completions.create(
+                                model=model_name,
+                                messages=[
+                                    {"role": "system", "content": system_msg},
+                                    {"role": "user", "content": user_msg},
+                                ],
+                            )
+                            best = self._parse_numbered_strict(response.choices[0].message.content or "", batch)
+                            success = True
+                            break
+                        except Exception as e2:
+                            e, last_error = e2, str(e2) or type(e2).__name__
                     best = self._better_partial(best, e)
                     if attempt < retries - 1:
                         wait = (5 if "429" in str(e) or "rate" in str(e).lower() else 2) * (attempt + 1)
@@ -7245,7 +7265,7 @@ class Pipeline:
                                           0.1 + 0.9 * (batch_idx / total_batches))
             elif getattr(self.cfg, "cloud_only", False):
                 raise RuntimeError(f"Translation failed (OpenAI {model_name}, batch {batch_idx + 1}/{total_batches}): "
-                                   f"{str(best)[:160] if best else 'no reply'}")
+                                   f"{last_error[:200] or (str(best)[:160] if best else 'no reply')}")
             else:
                 # Fall back to Groq > Gemini > line by line (Ollama/Google)
                 groq_key = get_groq_key()
