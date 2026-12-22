@@ -117,6 +117,17 @@ export default function CreatePage() {
                         onChange={(e) => onFile(e.target.files?.[0] || null)} disabled={uploading} aria-label="Choose a video file" />
                     <span className="text-sm text-text-muted">{uploading ? (uploadPct !== null && uploadPct > 0 && uploadPct < 100 ? `Uploading… ${uploadPct}%` : 'Uploading and checking the file…') : draft ? 'Choose a different file' : 'Choose a video or audio file'}</span>
                 </label>
+                {!draft && (
+                    <details className="text-xs text-text-muted" data-testid="yt-help">
+                        <summary className="cursor-pointer hover:text-text-primary">Video is on your YouTube channel? How to get the file</summary>
+                        <ol className="list-decimal ml-5 mt-2 space-y-1">
+                            <li>Open <a href="https://studio.youtube.com" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">YouTube Studio</a> and go to <strong>Content</strong>.</li>
+                            <li>Hover over the video, click <strong>⋮ (Options)</strong>, then <strong>Download</strong>.</li>
+                            <li>Upload the downloaded MP4 here. You get your original quality.</li>
+                        </ol>
+                        <p className="mt-2">We don&apos;t take links: uploading the file shows the video is yours.</p>
+                    </details>
+                )}
                 {draft && (
                     <div className="text-sm text-text-primary space-y-1" data-testid="draft">
                         <p><strong>{draft.filename}</strong> · {fmtDur(draft.duration)} · {(draft.size / 2 ** 20).toFixed(1)} MB</p>
