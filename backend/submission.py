@@ -194,6 +194,26 @@ class SubmissionStore:
         self._x("DELETE FROM submissions WHERE owner_key LIKE ?", (f"{owner_id}:%",))
         return n
 
+    def purge_older_than(self, cutoff: float, in_use: Optional[set] = None) -> int:
+        """Hosted retention: delete uploaded files (finished and unfinished) made before ``cutoff``.
+        Quotes pointing at a removed draft simply stop working; rights confirmations are kept."""
+        n = 0
+        in_use = in_use or set()
+        for (did, path) in self._x("SELECT id, path FROM drafts WHERE created_at < ? AND owner_id IS NOT NULL", (int(cutoff),)).fetchall():
+            keys = (str(path), str(path).replace("\\", "\\\\"), Path(path).name)
+            if any(k in u for u in in_use for k in keys):     # a queued/running dub still reads it
+                continue
+            try:
+                Path(path).unlink(missing_ok=True)
+            except OSError:
+                pass
+            self._x("DELETE FROM drafts WHERE id=?", (did,))
+            n += 1
+        for (uid,) in self._x("SELECT id FROM uploads WHERE created_at < ? AND owner_id IS NOT NULL", (int(cutoff),)).fetchall():
+            self._drop_upload(uid)
+            n += 1
+        return n
+
     # resumable uploads (large files in CHUNK_BYTES pieces; each piece can be retried)
     def _upload_part(self, uid: str) -> Path:
         return self.drafts_dir / f"{uid}.upload"
@@ -284,7 +304,7 @@ class SubmissionStore:
         return self.draft(did, owner_id)
 
     def expire_uploads(self) -> int:
-        old = self._x("SELECT id FROM uploads WHERE created_at < ?", (self._now() - UPLOAD_TTL_S,)).fetchall()
+        old = self._x("SELECT id FROM uploads WHERE created_at < ? AND owner_id IS NOT NULL", (self._now() - UPLOAD_TTL_S,)).fetchall()
         for (uid,) in old:
             self._drop_upload(uid)
         return len(old)

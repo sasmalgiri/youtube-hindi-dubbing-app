@@ -243,6 +243,7 @@ class Job:
     original_req: Optional[Any] = None  # Store original request for resume
     saved_folder: Optional[str] = None  # Path to titled output folder
     saved_video: Optional[str] = None   # Path to saved video file
+    files_deleted_at: Optional[float] = None   # hosted retention: when the dub's files were removed
     description: Optional[str] = None   # YouTube description
     qa_score: Optional[float] = None    # Transcription QA score (0-1)
     # Multi-speaker outcome: [{speaker, gender, voice, seconds, part?}] and a
@@ -1122,6 +1123,101 @@ def _erase_job_files(job) -> None:
     shutil.rmtree(OUTPUTS / job.id, ignore_errors=True)
 
 
+# ── Hosted retention: everything is deleted 24 hours after it is made ────────
+def retention_hours() -> float:
+    """VOICEDUB_RETENTION_HOURS (hosted): finished dubs and uploads are deleted this long after (default 24)."""
+    try:
+        return max(1.0, float(os.environ.get("VOICEDUB_RETENTION_HOURS", "24") or 24))
+    except ValueError:
+        return 24.0
+
+
+def min_free_gb() -> float:
+    try:
+        return float(os.environ.get("VOICEDUB_MIN_FREE_GB", "100") or 0)
+    except ValueError:
+        return 100.0
+
+
+def _job_finished_at(job) -> float:
+    """When the job's files were last written (its finish time); created_at if none exist."""
+    t = 0.0
+    for f in (getattr(job, "saved_video", None), getattr(job, "subtitles_path", None)):
+        try:
+            if f:
+                t = max(t, Path(f).stat().st_mtime)
+        except OSError:
+            pass
+    d = OUTPUTS / job.id
+    try:
+        if d.exists():
+            t = max(t, d.stat().st_mtime)
+    except OSError:
+        pass
+    return t or float(job.created_at or 0)
+
+
+def run_retention(now: Optional[float] = None) -> Dict[str, int]:
+    """Delete finished/failed jobs' files and uploads older than the retention window.
+    Running, queued and in-review jobs are never touched. Job records stay (history, receipts)."""
+    if _features.profile() != "hosted":
+        return {"jobs": 0, "uploads": 0}
+    now = now or time.time()
+    cutoff = now - retention_hours() * 3600
+    jobs = 0
+    for job in list(JOBS.values()):
+        if job.state not in ("done", "error") or getattr(job, "files_deleted_at", None):
+            continue
+        if not getattr(job, "owner_id", None):     # only customers' hosted jobs; never this PC's own (desktop) dubs
+            continue
+        if _job_finished_at(job) > cutoff:
+            continue
+        _erase_job_files(job)
+        job.files_deleted_at = now
+        job.saved_video = None
+        job.subtitles_path = None
+        job.result_path = None
+        _store.save(job)
+        jobs += 1
+    uploads = 0
+    try:
+        active = {f"{j.source_url} {getattr(j, 'original_req', '')}" for j in JOBS.values() if j.state not in ("done", "error")}
+        uploads = _submissions().purge_older_than(cutoff, in_use=active)
+    except Exception as e:
+        print(f"[retention] upload purge failed: {e}", flush=True)
+    if jobs or uploads:
+        print(f"[retention] removed files of {jobs} job(s) and {uploads} upload(s) older than {retention_hours():g} h", flush=True)
+    return {"jobs": jobs, "uploads": uploads}
+
+
+def _retention_loop(stop: threading.Event) -> None:
+    while not stop.wait(30):              # first pass soon after startup, then hourly
+        try:
+            run_retention()
+        except Exception as e:
+            print(f"[retention] pass failed: {e}", flush=True)
+        if stop.wait(3600):
+            return
+
+
+@app.on_event("startup")
+def _start_retention():
+    if _features.profile() == "hosted":
+        threading.Thread(target=_retention_loop, args=(threading.Event(),), daemon=True, name="retention").start()
+
+
+def _disk_guard() -> None:
+    """Hosted: refuse new uploads when the disk is low, so no dub breaks halfway."""
+    if _features.profile() != "hosted" or not min_free_gb():
+        return
+    try:
+        free_gb = shutil.disk_usage(str(OUTPUTS)).free / 2**30
+    except OSError:
+        return
+    if free_gb < min_free_gb():
+        raise HTTPException(status_code=503, detail="Uploads are paused for a short while (server storage is full). Please try again later.")
+
+
 @app.get("/api/account/deletion")
 def account_deletion_preview(request: Request):
     """What deleting the account removes and keeps, shown before the user confirms."""
@@ -1280,6 +1376,7 @@ def start_upload(body: UploadStart, request: Request):
     """Resumable upload for large files: send CHUNK_BYTES pieces with PUT, then complete.
     Each request stays under the tunnel's request-size cap; a failed piece is just sent again."""
     owner = _require_owner(request)
+    _disk_guard()
     try:
         return _submissions().start_upload(owner, body.filename, body.size)
     except _submission.SubmitError as e:
@@ -5480,6 +5577,10 @@ def get_job(job_id: str):
         "config": _job_config(job),
         "saved_folder": job.saved_folder,
         "saved_video": job.saved_video,
+        "files_deleted_at": getattr(job, "files_deleted_at", None),
+        "files_expire_at": (None if _features.profile() != "hosted" or job.state not in ("done", "error")
+                            or getattr(job, "files_deleted_at", None)
+                            else _job_finished_at(job) + retention_hours() * 3600),
         "description": job.description,
         "qa_score": job.qa_score,
         "speakers": getattr(job, "speakers", []),

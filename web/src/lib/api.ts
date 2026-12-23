@@ -219,6 +219,8 @@ export interface JobStatus {
     config?: JobConfig;
     saved_folder?: string | null;
     saved_video?: string | null;
+    files_expire_at?: number | null;
+    files_deleted_at?: number | null;
     description?: string | null;
     qa_score?: number | null;
     // Multi-speaker outcome (per part in split jobs) + sticky failure warning

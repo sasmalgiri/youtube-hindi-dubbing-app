@@ -122,6 +122,7 @@ export default function CreatePage() {
                         onChange={(e) => onFile(e.target.files?.[0] || null)} disabled={uploading} aria-label="Choose a video file" />
                     <span className="text-sm text-text-muted">{uploading ? (uploadPct !== null && uploadPct > 0 && uploadPct < 100 ? `Uploading… ${uploadPct}%` : 'Uploading and checking the file…') : draft ? 'Choose a different file' : 'Choose a video or audio file'}</span>
                 </label>
+                <p className="text-xs text-text-muted" data-testid="retention-note">Your upload and your finished dub are deleted 24 hours after they are made: download your dub as soon as it is ready.</p>
                 {!draft && (
                     <details className="text-xs text-text-muted" data-testid="yt-help">
                         <summary className="cursor-pointer hover:text-text-primary">Video is on your YouTube channel? How to get the file</summary>

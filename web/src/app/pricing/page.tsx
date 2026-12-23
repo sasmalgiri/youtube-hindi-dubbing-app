@@ -25,7 +25,7 @@ const PACK_FEATURES = [
     'Dub the full video or only the first N minutes',
     'Translation fitted to the original timing, natural neutral Hindi',
     'One voice, or a male/female voice per speaker (same price)',
-    'Download the dubbed MP4 and a subtitle file (SRT)',
+    'Download the dubbed MP4 and a subtitle file (SRT) within 24 hours; all files are then deleted for your privacy',
     'Exact price before every dub; time never expires',
     'Failed dubs cost nothing; time returns automatically',
     'GST invoice for every purchase',
@@ -140,6 +140,7 @@ export default function PricingPage() {
                                     <li>Cloning the original speaker&apos;s voice, and lip-sync</li>
                                     <li>YouTube links: upload the file (download it from YouTube Studio)</li>
                                     <li>Languages other than Hindi, and dubbing into English</li>
+                                    <li>Storing your videos: uploads and dubs are deleted after 24 hours, so save your dub right away</li>
                                 </ul>
                                 <p className="text-xs text-text-muted mt-3">AI translation and voices can make mistakes: please watch your dub before you publish it.</p>
                             </div>

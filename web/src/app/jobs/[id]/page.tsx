@@ -303,6 +303,19 @@ export default function JobPage() {
                     </div>
                 )}
 
+                {/* Hosted retention: files are deleted 24 h after the dub is ready */}
+                {status?.files_deleted_at ? (
+                    <div className="glass-card p-4 border border-border" data-testid="files-deleted">
+                        <p className="text-sm font-medium">Files deleted</p>
+                        <p className="text-xs text-text-muted mt-1">This dub&apos;s files were deleted on {new Date(status.files_deleted_at * 1000).toLocaleString()}, 24 hours after it was ready. We keep no copy.</p>
+                    </div>
+                ) : status?.files_expire_at ? (
+                    <div className="glass-card p-4 border border-amber-500/40" data-testid="files-expire">
+                        <p className="text-sm font-medium text-amber-400">Download now: files are deleted after 24 hours</p>
+                        <p className="text-xs text-text-muted mt-1">Save the video and subtitles to your computer before {new Date(status.files_expire_at * 1000).toLocaleString()}. After that they are deleted for good and cannot be recovered.</p>
+                    </div>
+                ) : null}
+
                 {/* Multi-speaker outcome: who spoke, detected gender, Hindi voice */}
                 {status?.speaker_warning && (
                     <div className="glass-card p-4 border border-amber-500/30">
