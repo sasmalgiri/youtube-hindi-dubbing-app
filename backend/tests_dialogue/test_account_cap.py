@@ -56,6 +56,23 @@ def test_public_places_counts_only(monkeypatch):
     monkeypatch.setenv("VOICEDUB_MAX_ACCOUNTS", "50")
     monkeypatch.setattr(app_mod._accounts, "account_count", lambda: 12)
     r = TestClient(app_mod.app).get("/api/places").json()
-    assert r == {"max": 50, "taken": 12, "left": 38}
+    assert {k: r[k] for k in ("max", "taken", "left")} == {"max": 50, "taken": 12, "left": 38}
     monkeypatch.setattr(app_mod._accounts, "account_count", lambda: 60)
     assert TestClient(app_mod.app).get("/api/places").json()["left"] == 0
+
+
+def test_free_sample_granted_once_hosted_only(monkeypatch, tmp_path):
+    import app as app_mod
+    from billing.ledger import Ledger
+    monkeypatch.setattr(app_mod, "_ledger", lambda: Ledger(tmp_path / "l.db"))
+    monkeypatch.setenv("VOICEDUB_PROFILE", "local")
+    app_mod._ensure_trial("u_local")
+    led = Ledger(tmp_path / "l.db")
+    assert led.get("trial:u_local") is None
+    monkeypatch.setenv("VOICEDUB_PROFILE", "hosted")
+    for _ in range(3):                                   # reloads never grant twice
+        app_mod._ensure_trial("u_1")
+    assert led.balance("u_1", "standard").spendable == 300
+    monkeypatch.setenv("VOICEDUB_FREE_SECONDS", "0")
+    app_mod._ensure_trial("u_2")
+    assert led.get("trial:u_2") is None

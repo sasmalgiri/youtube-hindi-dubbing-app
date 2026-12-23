@@ -4,7 +4,9 @@ import Sidebar from '@/components/Sidebar';
 
 export const metadata: Metadata = {
     title: 'VideoDub',   // desktop.py FRONTEND_TITLE identifies our server by this; keep them equal
-    description: 'Dub your videos into other languages with AI translation and voices.',
+    description: 'English to Hindi video dubbing for creators: upload your video, get a natural Hindi voice track timed to the original. 5 free minutes.',
+    metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://app.videodub.download'),
+    openGraph: { siteName: 'VideoDub', type: 'website' },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

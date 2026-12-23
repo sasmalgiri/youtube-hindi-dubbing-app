@@ -91,6 +91,11 @@ export default function PricingPage() {
                         Not on sale in this country yet. We sell in: {cat.currencies.join(', ') || 'no currency yet'}.
                     </p>
                 )}
+                {!!places?.free_minutes && (
+                    <p data-testid="free-sample" className="rounded-lg border border-success/40 bg-success/10 p-3 text-sm">
+                        <strong>Try it free:</strong> every new account gets {places.free_minutes} free minutes of dubbing, once. No card needed.
+                    </p>
+                )}
                 {places && places.max > 0 && places.left !== null && (
                     <div data-testid="places" className={`rounded-lg border p-3 text-sm ${places.left === 0 ? 'border-amber-500/40 bg-amber-500/10 text-amber-200' : 'border-primary/40 bg-primary/10'}`}>
                         {places.left === 0 ? (

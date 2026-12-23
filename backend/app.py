@@ -786,6 +786,7 @@ def auth_me(request: Request):
     sess = _session_of(request)
     if sess is None:
         return {"user": None}
+    _ensure_trial(sess.user.id)
     return {"user": {"id": sess.user.id, "email": sess.user.email, "name": sess.user.name},
             "session": {"id": sess.id, "method": sess.method}}
 
@@ -884,7 +885,8 @@ def get_places():
     """Public: launch places (VOICEDUB_MAX_ACCOUNTS). Counts only, never who."""
     cap = _accounts_mod.max_accounts()
     taken = _accounts.account_count()
-    return {"max": cap, "taken": min(taken, cap) if cap else taken,
+    return {"free_minutes": free_trial_seconds() // 60 if _features.profile() == "hosted" else 0,
+            "max": cap, "taken": min(taken, cap) if cap else taken,
             "left": max(0, cap - taken) if cap else None}
 
 
@@ -1200,6 +1202,32 @@ def _submissions() -> "_submission.SubmissionStore":
 def _ledger():
     from billing.ledger import Ledger
     return Ledger(STATE_DIR / "ledger.db")
+
+
+def free_trial_seconds() -> int:
+    """VOICEDUB_FREE_SECONDS: free Standard time each new hosted account gets once (default 300 = 5 min; 0 = off)."""
+    try:
+        return max(0, int(os.environ.get("VOICEDUB_FREE_SECONDS", "300") or 0))
+    except ValueError:
+        return 0
+
+
+def _ensure_trial(user_id: str) -> None:
+    """Grant the one-time free sample. Idempotent on trial:<user id>, so a
+    reload, a second device or a race can never grant it twice."""
+    secs = free_trial_seconds()
+    if not secs or _features.profile() != "hosted":
+        return
+    key = f"trial:{user_id}"
+    try:
+        led = _ledger()
+        try:
+            if led.get(key) is None:
+                led.grant(_account_key(user_id), "standard", secs, key, note="free sample")
+        finally:
+            led.close()
+    except Exception as e:                 # never block sign-in over the sample
+        print(f"[trial] grant failed for {user_id}: {e}", flush=True)
 
 
 def _account_key(owner: Optional[str]) -> str:
