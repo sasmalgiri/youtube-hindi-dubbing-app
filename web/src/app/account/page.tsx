@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { COUNTRIES, setBillingCountry, deleteAccount, getDeletionPlan, type DeletionPlan, getBalance, getCatalog, getOrders, getSessions, receiptUrl, revokeSession, signOut, signOutEverywhere, startCheckout, verifyCheckout, type CatalogInfo, type CreditBalance, type OrderInfo, type SessionInfo } from '@/lib/api';
+import { COUNTRIES, setBillingCountry, deleteAccount, getDeletionPlan, type DeletionPlan, getBalance, getCatalog, getOrders, getSessions, receiptUrl, creditNoteUrl, getGstStates, revokeSession, signOut, signOutEverywhere, startCheckout, verifyCheckout, type CatalogInfo, type CreditBalance, type OrderInfo, type SessionInfo } from '@/lib/api';
 import { refreshAuth, useAuth } from '@/hooks/useAuth';
 import { BRAND } from '@/lib/brand';
 
@@ -38,6 +38,11 @@ export default function AccountPage() {
     const [catalog, setCatalog] = useState<CatalogInfo | null>(null);
     const [orders, setOrders] = useState<OrderInfo[]>([]);
     const [buying, setBuying] = useState<string | null>(null);
+    const [gstStates, setGstStates] = useState<{ code: string; name: string }[]>([]);
+    const [gstBuyer, setGstBuyer] = useState<{ state_code?: string; gstin?: string; buyer_name?: string }>(() => {
+        try { return JSON.parse(localStorage.getItem('vd_gst') || '{}'); } catch { return {}; }
+    });
+    useEffect(() => { getGstStates().then((r) => setGstStates(r.states)).catch(() => {}); }, []);
     const [notice, setNotice] = useState<string | null>(null);
     const [plan, setPlan] = useState<DeletionPlan | null>(null);
     const [confirmEmail, setConfirmEmail] = useState('');
@@ -67,7 +72,10 @@ export default function AccountPage() {
     const buy = async (packId: string) => {
         setError(null); setNotice(null); setBuying(packId);
         try {
-            const o = await startCheckout(packId);
+            if (catalog?.country === 'IN') {
+                try { localStorage.setItem('vd_gst', JSON.stringify(gstBuyer)); } catch { /* private mode */ }
+            }
+            const o = await startCheckout(packId, catalog?.country === 'IN' ? gstBuyer : {});
             await loadRazorpay(catalog?.checkout.script_url);
             const rz = new window.Razorpay!({
                 key: o.key_id, order_id: o.razorpay_order_id, amount: o.amount_minor, currency: o.currency,
@@ -75,7 +83,7 @@ export default function AccountPage() {
                 handler: async (r: RzpResponse) => {
                     try {
                         const done = await verifyCheckout(r);
-                        setNotice(`Payment received. ${done.display.time} added. Receipt ${done.receipt_no}.`);
+                        setNotice(`Payment received. ${done.display.time} added. Tax invoice ${done.receipt_no} is on its way to your email.`);
                         await load();
                     } catch (e) {
                         setError(`Payment taken but not yet confirmed (${e instanceof Error ? e.message : 'error'}). It is added automatically when the payment provider confirms it.`);
@@ -153,6 +161,30 @@ export default function AccountPage() {
                     </select>
                     {catalog?.currency && <span>Prices in {catalog.currency}</span>}
                 </label>
+                {catalog?.country === 'IN' && (
+                    <div className="grid sm:grid-cols-3 gap-2 mb-3 text-xs" data-testid="gst-buyer">
+                        <label className="flex flex-col gap-1 text-text-muted">Your state (for the GST invoice)
+                            <select aria-label="State" value={gstBuyer.state_code || ''}
+                                className="rounded bg-white/5 border border-white/10 px-2 py-1 text-text-primary"
+                                onChange={(e) => setGstBuyer({ ...gstBuyer, state_code: e.target.value || undefined })}>
+                                <option value="">Choose…</option>
+                                {gstStates.map((st) => <option key={st.code} value={st.code}>{st.name}</option>)}
+                            </select>
+                        </label>
+                        <label className="flex flex-col gap-1 text-text-muted">GSTIN (optional, for business)
+                            <input value={gstBuyer.gstin || ''} maxLength={15} placeholder="e.g. 19ABCDE1234F1Z5"
+                                className="rounded bg-white/5 border border-white/10 px-2 py-1 text-text-primary uppercase"
+                                onChange={(e) => setGstBuyer({ ...gstBuyer, gstin: e.target.value.toUpperCase() || undefined })} />
+                        </label>
+                        {gstBuyer.gstin ? (
+                            <label className="flex flex-col gap-1 text-text-muted">Business name (as on GSTIN)
+                                <input value={gstBuyer.buyer_name || ''} maxLength={120}
+                                    className="rounded bg-white/5 border border-white/10 px-2 py-1 text-text-primary"
+                                    onChange={(e) => setGstBuyer({ ...gstBuyer, buyer_name: e.target.value || undefined })} />
+                            </label>
+                        ) : <p className="text-[11px] text-text-muted self-end">Your GST tax invoice is emailed to you after payment.</p>}
+                    </div>
+                )}
                 {catalog && !catalog.on_sale && <p className="text-xs text-amber-300 mb-2" data-testid="not-on-sale">Buying from your country is not open yet. Prepaid time bought elsewhere still works.</p>}
                 {catalog?.on_sale && catalog.country !== 'IN' && catalog.tax.note && <p className="text-[11px] text-text-muted mb-2">{catalog.tax.note}</p>}
                 {catalog && !catalog.checkout.configured && <p className="text-xs text-amber-300 mb-2">Checkout is not switched on yet.</p>}
@@ -177,13 +209,14 @@ export default function AccountPage() {
 
             {orders.length > 0 && (
                 <section className="glass-card p-4" data-testid="receipts">
-                    <h2 className="text-sm font-semibold text-text-primary mb-3">Payments and receipts</h2>
+                    <h2 className="text-sm font-semibold text-text-primary mb-3">Payments and invoices</h2>
                     <ul className="divide-y divide-white/5 text-sm">
                         {orders.map((o) => (
                             <li key={o.id} className="py-2 flex items-center gap-3">
                                 <span className="flex-1 text-text-primary">{o.display.time} {o.credit_type} · {o.display.amount}
                                     <span className="text-[11px] text-text-muted"> · {o.paid_at ? new Date(o.paid_at * 1000).toLocaleDateString() : ''} · {o.status}</span></span>
-                                {o.receipt_no && <a className="text-xs underline text-text-muted" href={receiptUrl(o.id)} target="_blank" rel="noreferrer">Receipt {o.receipt_no}</a>}
+                                {o.receipt_no && <a className="text-xs underline text-text-muted" href={receiptUrl(o.id)} target="_blank" rel="noreferrer">Invoice {o.receipt_no}</a>}
+                                {o.credit_note_no && <a className="text-xs underline text-text-muted" href={creditNoteUrl(o.id)} target="_blank" rel="noreferrer">Credit note {o.credit_note_no}</a>}
                             </li>
                         ))}
                     </ul>

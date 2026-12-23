@@ -85,7 +85,9 @@ def _invoices(state: Path) -> tuple[str, dict]:
     out, receipts = io.StringIO(), {}
     w = csv.writer(out)
     w.writerow(["receipt_no", "paid_at_ist", "order_id", "status", "pack", "currency", "amount", "tax_included",
-                "tax_label", "country", "buyer_email", "payment_id"])
+                "tax_label", "country", "buyer_email", "payment_id", "sac", "place_of_supply", "taxable_value",
+                "cgst", "sgst", "igst", "buyer_gstin", "buyer_name", "credit_note_no", "refund_amount", "refunded_at_ist"])
+    from billing import gst
     if not (state / "payments.db").exists():
         return out.getvalue(), receipts
     c = sqlite3.connect(f"file:{state / 'payments.db'}?mode=ro", uri=True)
@@ -97,7 +99,13 @@ def _invoices(state: Path) -> tuple[str, dict]:
             email = emails.get(o["owner_id"], "")
             w.writerow([o["receipt_no"], time.strftime("%Y-%m-%d %H:%M", time.gmtime((o["paid_at"] or 0) + IST)),
                         o["id"], o["status"], o["pack_id"], o["currency"], o["amount_minor"] / 100,
-                        o["tax_minor"] / 100, o.get("tax_label", ""), o.get("country", ""), email, o["payment_id"]])
+                        o["tax_minor"] / 100, o.get("tax_label", ""), o.get("country", ""), email, o["payment_id"],
+                        *(_gst_cols(o, gst))])
+            if o.get("credit_note_no"):
+                try:
+                    receipts[o["credit_note_no"]] = gst.credit_note_html(payments.PaymentStore._public(o), email)
+                except Exception as e:
+                    receipts[o["credit_note_no"]] = f"<p>credit note could not be rendered: {e}</p>"
             try:
                 receipts[o["receipt_no"]] = payments.receipt_html(payments.PaymentStore._public(o), email)
             except Exception as e:          # a receipt that cannot render must not stop the CSV
@@ -142,11 +150,22 @@ def _register_html(csv_text: str, upto: str) -> str:
     total = sum(float(r[6]) for r in body if r[3] != "refunded") if body else 0.0
     tax = sum(float(r[7]) for r in body if r[3] != "refunded") if body else 0.0
     tr = "".join("<tr>" + "".join(f"<td>{h.escape(c)}</td>" for c in r) + "</tr>" for r in body)
-    return (f"<!doctype html><meta charset='utf-8'><style>body{{font:11px Arial;margin:24px}}table{{border-collapse:collapse;width:100%}}"
+    return (f"<!doctype html><meta charset='utf-8'><style>@page{{size:A4 landscape}}body{{font:9px Arial;margin:16px}}table{{border-collapse:collapse;width:100%}}"
             f"td,th{{border:1px solid #999;padding:3px 5px;text-align:left}}th{{background:#eee}}</style>"
             f"<h2>Invoice register</h2><p>{seller} · GSTIN {gstin}<br>All invoices up to {h.escape(upto)} · {len(body)} invoice(s) · "
             f"total {total:.2f} incl. tax {tax:.2f} (refunded orders excluded)</p>"
             f"<table><tr>{''.join(f'<th>{h.escape(c)}</th>' for c in head)}</tr>{tr}</table>")
+
+
+def _gst_cols(o: dict, gst) -> list:
+    india = (o.get("country") or "IN") == "IN"
+    pos = gst.place_of_supply(o.get("state_code"), o.get("buyer_gstin")) if india else None
+    sp = gst.split(int(o["tax_minor"]), pos) if india else {"cgst": 0, "sgst": 0, "igst": 0}
+    refunded = gst.credit_amounts(o)["amount_minor"] / 100 if o.get("credit_note_no") else ""
+    when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(o["refunded_at"] + IST)) if o.get("refunded_at") else ""
+    return [gst.sac() if india else "", f"{gst.STATES[pos]} ({pos})" if pos else "",
+            (int(o["amount_minor"]) - int(o["tax_minor"])) / 100, sp["cgst"] / 100, sp["sgst"] / 100, sp["igst"] / 100,
+            o.get("buyer_gstin") or "", o.get("buyer_name") or "", o.get("credit_note_no") or "", refunded, when]
 
 
 def export(state: Path, dest: Path, password: str, now: Optional[float] = None, pdf: bool = True) -> Path:

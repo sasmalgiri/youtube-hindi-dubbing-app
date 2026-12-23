@@ -86,7 +86,7 @@ def test_checkout_verify_grants_once_with_receipt(pay):
     assert hook(c, "payment.captured", captured(o["razorpay_order_id"], "pay_1", 200_000)).status_code == 200
     assert bal(pay, uid).spendable == 14_400
     rec = c.get(f"/api/account/receipts/{o['order_id']}")
-    assert rec.status_code == 200 and "₹2,000" in rec.text and "₹305.08" in rec.text
+    assert rec.status_code == 200 and "₹2,000.00" in rec.text and "₹152.54" in rec.text and "Tax Invoice" in rec.text
     assert [x["id"] for x in c.get("/api/account/orders").json()] == [o["order_id"]]
     c2, _ = pay["client"]("b@example.com")
     assert c2.get(f"/api/account/receipts/{o['order_id']}").status_code == 404

@@ -1187,12 +1187,16 @@ export interface CheckoutOrder {
 export interface OrderInfo {
     id: string; pack_id: string; credit_type: string; seconds: number; amount_minor: number; status: string;
     receipt_no: string | null; paid_at: number | null; display: { amount: string; tax: string; net: string; time: string };
+    credit_note_no?: string | null;
 }
 export interface PlacesInfo { max: number; taken: number; left: number | null; free_minutes?: number }
 export const getPlaces = () => authFetch<PlacesInfo>('/api/places');
 export const getCatalog = (country?: string) =>
     authFetch<CatalogInfo>(country ? `/api/catalog?country=${encodeURIComponent(country)}` : '/api/catalog');
-export const startCheckout = (pack_id: string) => authFetch<CheckoutOrder>('/api/checkout', { method: 'POST', body: JSON.stringify({ pack_id }) });
+export interface GstBuyer { state_code?: string; gstin?: string; buyer_name?: string }
+export const startCheckout = (pack_id: string, buyer: GstBuyer = {}) => authFetch<CheckoutOrder>('/api/checkout', { method: 'POST', body: JSON.stringify({ pack_id, ...buyer }) });
+export const getGstStates = () => authFetch<{ states: { code: string; name: string }[]; seller_state: string }>('/api/gst/states');
+export const creditNoteUrl = (orderId: string) => `${API_BASE}/api/account/credit-notes/${encodeURIComponent(orderId)}`;
 export const verifyCheckout = (body: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) =>
     authFetch<OrderInfo>('/api/checkout/verify', { method: 'POST', body: JSON.stringify(body) });
 export const getOrders = () => authFetch<OrderInfo[]>('/api/account/orders');

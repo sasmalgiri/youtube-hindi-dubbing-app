@@ -857,9 +857,67 @@ from billing import payments as _payments
 def _payments_store() -> "_payments.PaymentStore":
     st = getattr(_payments_store, "_store", None)
     if st is None:
-        st = _payments.PaymentStore(STATE_DIR / "payments.db", _ledger)
+        st = _payments.PaymentStore(STATE_DIR / "payments.db", _ledger,
+                                    on_paid=lambda o: _send_billing_doc(o, "invoice"),
+                                    on_refunded=lambda o: _send_billing_doc(o, "credit"))
         _payments_store._store = st
     return st
+
+
+def _send_billing_doc(order_row: Dict[str, Any], kind: str) -> None:
+    """Email the GST Tax Invoice (on payment) or Credit Note (on refund) as a PDF, in the background.
+    The buyer's email is verified (sign-in by code or Google). Never blocks or undoes the payment."""
+    if not _accounts_mod.smtp_configured():
+        return
+    def run():
+        try:
+            import tempfile
+            from email.message import EmailMessage
+            import email.utils, smtplib
+            from billing import gst
+            from ops.records import html_to_pdf
+            user = _accounts.get_user(order_row["owner_id"])
+            if user is None:
+                return
+            o = _payments.PaymentStore._public(order_row)
+            if kind == "invoice":
+                html_doc = _payments.receipt_html(o, user.email)
+                number, title = o["receipt_no"], ("Tax Invoice" if o["country"] == "IN" else "Receipt")
+                body = (f"Thank you for your purchase. Your {title.lower()} {number} is attached.\n\n"
+                        f"{o['display']['time']} of dubbing time has been added to your account.\n"
+                        f"You can also view it any time on your Account page.\n")
+            else:
+                html_doc = gst.credit_note_html(o, user.email)
+                number, title = o["credit_note_no"], "Credit Note"
+                body = (f"Your refund has been processed. Credit note {number} (against invoice {o['receipt_no']}) is attached.\n"
+                        f"The money goes back to your original payment method, usually within 5 to 7 working days.\n")
+            safe = (number or "doc").replace("/", "-")
+            with tempfile.TemporaryDirectory() as tmp:
+                pdf = Path(tmp) / f"{safe}.pdf"
+                ok = html_to_pdf(html_doc, pdf, Path(tmp))
+                msg = EmailMessage()
+                msg["Subject"] = f"VideoDub {title} {number}"
+                msg["From"] = os.environ["SMTP_FROM"]
+                msg["To"] = user.email
+                msg["Date"] = email.utils.formatdate(localtime=True)
+                dom = email.utils.parseaddr(msg["From"])[1].rpartition("@")[2] or None
+                msg["Message-ID"] = email.utils.make_msgid(domain=dom)
+                msg.set_content(body + "\nVideoDub\n")
+                if ok:
+                    msg.add_attachment(pdf.read_bytes(), maintype="application", subtype="pdf", filename=f"{safe}.pdf")
+                else:
+                    msg.add_attachment(html_doc.encode("utf-8"), maintype="text", subtype="html", filename=f"{safe}.html")
+                port = int(os.environ.get("SMTP_PORT") or 587)
+                with smtplib.SMTP(os.environ["SMTP_HOST"], port, timeout=30) as s:
+                    if port != 25:
+                        s.starttls()
+                    if os.environ.get("SMTP_USER"):
+                        s.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASS", ""))
+                    s.send_message(msg)
+            print(f"[billing] emailed {title} {number} to account {user.id}", flush=True)
+        except Exception as e:
+            print(f"[billing] could not email {kind} for {order_row.get('id')}: {e}", flush=True)
+    threading.Thread(target=run, daemon=True, name=f"mail-{kind}").start()
 
 
 def _pay_error(e: "_payments.PaymentError"):
@@ -960,6 +1018,9 @@ def put_billing_country(body: CountryBody, request: Request):
 
 class CheckoutRequest(BaseModel):
     pack_id: str
+    state_code: Optional[str] = None     # India: place of supply for the GST invoice
+    gstin: Optional[str] = None          # optional: business buyers claiming input tax credit
+    buyer_name: Optional[str] = None     # required with a GSTIN (legal name)
 
 
 @app.post("/api/checkout")
@@ -970,7 +1031,8 @@ def start_checkout(body: CheckoutRequest, request: Request):
         # pilot (preview languages only): nothing is for sale until a language is signed off
         raise HTTPException(status_code=403, detail="Prepaid time is not on sale yet: no language has passed review.")
     try:
-        out = _payments_store().create(sess.user.id, body.pack_id, _buyer_country(request))
+        out = _payments_store().create(sess.user.id, body.pack_id, _buyer_country(request),
+                                       state_code=body.state_code, buyer_gstin=body.gstin, buyer_name=body.buyer_name)
     except _payments.PaymentError as e:
         _pay_error(e)
     out["prefill"] = {"email": sess.user.email, "name": sess.user.name or ""}
@@ -1051,6 +1113,27 @@ def account_receipt(order_id: str, request: Request):
     if not o["receipt_no"]:
         raise HTTPException(status_code=404, detail="No receipt for this order")
     return HTMLResponse(_payments.receipt_html(o, sess.user.email))
+
+
+@app.get("/api/account/credit-notes/{order_id}")
+def account_credit_note(order_id: str, request: Request):
+    from fastapi.responses import HTMLResponse
+    from billing import gst
+    sess = _signed_in(request)
+    try:
+        o = _payments_store().order(order_id, sess.user.id)
+    except _payments.PaymentError as e:
+        _pay_error(e)
+    if not o.get("credit_note_no"):
+        raise HTTPException(status_code=404, detail="No credit note for this order")
+    return HTMLResponse(gst.credit_note_html(o, sess.user.email))
+
+
+@app.get("/api/gst/states")
+def gst_states():
+    from billing import gst
+    return {"states": [{"code": k, "name": v} for k, v in sorted(gst.STATES.items(), key=lambda kv: kv[1])],
+            "seller_state": gst.seller_state()}
 
 
 @app.get("/api/account/balance")

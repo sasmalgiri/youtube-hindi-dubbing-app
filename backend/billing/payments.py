@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS orders (
     note          TEXT
 );
 CREATE TABLE IF NOT EXISTS receipt_seq (fy TEXT PRIMARY KEY, n INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS credit_seq (fy TEXT PRIMARY KEY, n INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS webhook_events (
     id          TEXT PRIMARY KEY,             -- x-razorpay-event-id (or body hash)
     event       TEXT NOT NULL,
@@ -133,20 +134,27 @@ def financial_year(ts: int) -> str:
 class PaymentStore:
     def __init__(self, path: Path, ledger_factory: Callable[[], Any],
                  create_order: Callable[..., Dict[str, Any]] = _http_create_order,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time,
+                 on_paid: Optional[Callable[[Dict[str, Any]], None]] = None,
+                 on_refunded: Optional[Callable[[Dict[str, Any]], None]] = None):
         self._path = Path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(self._path), check_same_thread=False, isolation_level=None)
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(_SCHEMA)
         cols = {r[1] for r in self._conn.execute("PRAGMA table_info(orders)")}
-        for col in ("country", "tax_label"):             # worldwide release: add without losing old rows
-            if col not in cols:
+        for col in ("country", "tax_label", "state_code", "buyer_gstin", "buyer_name", "credit_note_no"):
+            if col not in cols:                           # added later: keep old rows
                 self._conn.execute(f"ALTER TABLE orders ADD COLUMN {col} TEXT")
+        for col in ("refunded_at", "refund_minor"):
+            if col not in cols:
+                self._conn.execute(f"ALTER TABLE orders ADD COLUMN {col} INTEGER")
         self._lock = threading.RLock()
         self._ledger = ledger_factory
         self._create_order = create_order
         self._clock = clock
+        self.on_paid = on_paid            # called once, after an order first becomes paid (sends the invoice)
+        self.on_refunded = on_refunded    # called once, after a credit note is issued
 
     def close(self) -> None:
         with self._lock:
@@ -162,7 +170,8 @@ class PaymentStore:
             return dict(zip([c[0] for c in cur.description], r)) if r else None
 
     # ── checkout ──
-    def create(self, owner_id: str, pack_id: str, country: Optional[str] = None) -> Dict[str, Any]:
+    def create(self, owner_id: str, pack_id: str, country: Optional[str] = None, state_code: Optional[str] = None,
+               buyer_gstin: Optional[str] = None, buyer_name: Optional[str] = None) -> Dict[str, Any]:
         if not configured():
             raise PaymentError("Checkout is not configured yet", 503)
         try:
@@ -177,15 +186,29 @@ class PaymentStore:
             raise PaymentError(f"Buying from {cc} is not open yet", 409)
         price = catalog.pack_price(p.id, currency)
         rule = _tax.rule(cc)
+        gstin = name = st = None
+        if cc == "IN":                              # GST Rule 46: place of supply on every invoice
+            from billing import gst
+            try:
+                gstin = gst.clean_gstin(buyer_gstin)
+            except ValueError as e:
+                raise PaymentError(str(e), 422)
+            st = gstin[:2] if gstin else ((state_code or "").strip() or None)
+            if st is not None and st not in gst.STATES:
+                raise PaymentError("Unknown state", 422)
+            name = (buyer_name or "").strip()[:120] or None
+            if gstin and not name:
+                raise PaymentError("Enter the business name registered with that GSTIN", 422)
         oid = "o_" + secrets.token_hex(8)
         tax = _tax.tax_minor(price, rule)
         now = self._now()
         with self._lock:
             self._conn.execute(
                 "INSERT INTO orders(id, owner_id, pack_id, credit_type, seconds, amount_minor, tax_minor, currency, "
-                "price_version, status, created_at, country, tax_label) VALUES (?,?,?,?,?,?,?,?,?, 'created', ?,?,?)",
+                "price_version, status, created_at, country, tax_label, state_code, buyer_gstin, buyer_name) "
+                "VALUES (?,?,?,?,?,?,?,?,?, 'created', ?,?,?,?,?,?)",
                 (oid, owner_id, p.id, p.credit_type, p.seconds, price, tax, currency,
-                 catalog.price_version(currency), now, cc, rule["label"]))
+                 catalog.price_version(currency), now, cc, rule["label"], st, gstin, name))
         try:
             rz = self._create_order(price, currency, oid, {"order": oid, "pack": p.id})
         except PaymentError:
@@ -245,10 +268,18 @@ class PaymentStore:
                     rno = f"VD/{fy}/{n:06d}"
                     self._conn.execute("UPDATE orders SET status='paid', payment_id=?, receipt_no=?, paid_at=? "
                                        "WHERE id=?", (payment_id, rno, now, o["id"]))
+                    newly_paid = True
+                else:
+                    newly_paid = False
                 self._conn.execute("COMMIT")
             except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
+        if newly_paid and self.on_paid:
+            try:
+                self.on_paid(self._row("SELECT * FROM orders WHERE id=?", (o["id"],)))
+            except Exception as e:           # a mail problem must never undo a payment
+                print(f"[payments] on_paid failed for {o['id']}: {e}", flush=True)
         return self.order(o["id"], o["owner_id"])
 
     # ── webhooks ──
@@ -270,7 +301,7 @@ class PaymentStore:
             outcome = "granted"
         elif ev == "refund.processed":
             ref = (pl.get("refund") or {}).get("entity") or {}
-            outcome = self._refunded(ref.get("payment_id", ""), ref.get("id", ""))
+            outcome = self._refunded(ref.get("payment_id", ""), ref.get("id", ""), ref.get("amount"))
         elif ev.startswith("payment.dispute.") and ev in ("payment.dispute.created", "payment.dispute.lost"):
             dis = (pl.get("dispute") or {}).get("entity") or {}
             outcome = self._disputed(dis.get("payment_id") or pay.get("id", ""), dis.get("id", eid))
@@ -284,7 +315,7 @@ class PaymentStore:
                                (eid, ev, self._now(), outcome))
         return outcome
 
-    def _refunded(self, payment_id: str, refund_id: str) -> str:
+    def _refunded(self, payment_id: str, refund_id: str, amount_minor: Optional[int] = None) -> str:
         o = self._row("SELECT * FROM orders WHERE payment_id=?", (payment_id,))
         if o is None:
             return "refund for unknown payment"
@@ -297,8 +328,31 @@ class PaymentStore:
                            note=f"refund after use ({type(e).__name__})")
         finally:
             led.close()
+        now = self._now()
+        issued = False
         with self._lock:
-            self._conn.execute("UPDATE orders SET status='refunded' WHERE id=?", (o["id"],))
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                cn = self._conn.execute("SELECT credit_note_no FROM orders WHERE id=?", (o["id"],)).fetchone()[0]
+                if not cn and o["receipt_no"]:        # GST Rule 53: a credit note for every refund of an invoiced supply
+                    fy = financial_year(now)
+                    self._conn.execute("INSERT OR IGNORE INTO credit_seq(fy, n) VALUES (?, 0)", (fy,))
+                    self._conn.execute("UPDATE credit_seq SET n = n + 1 WHERE fy=?", (fy,))
+                    n = self._conn.execute("SELECT n FROM credit_seq WHERE fy=?", (fy,)).fetchone()[0]
+                    self._conn.execute("UPDATE orders SET credit_note_no=?, refunded_at=?, refund_minor=? WHERE id=?",
+                                       (f"VDCN/{fy}/{n:06d}", now,
+                                        int(amount_minor) if amount_minor else int(o["amount_minor"]), o["id"]))
+                    issued = True
+                self._conn.execute("UPDATE orders SET status='refunded' WHERE id=?", (o["id"],))
+                self._conn.execute("COMMIT")
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+        if issued and self.on_refunded:
+            try:
+                self.on_refunded(self._row("SELECT * FROM orders WHERE id=?", (o["id"],)))
+            except Exception as e:
+                print(f"[payments] on_refunded failed for {o['id']}: {e}", flush=True)
         return "refunded"
 
     def _disputed(self, payment_id: str, dispute_id: str) -> str:
@@ -334,6 +388,9 @@ class PaymentStore:
                 "amount_minor": o["amount_minor"], "tax_minor": o["tax_minor"], "currency": o["currency"],
                 "status": o["status"], "receipt_no": o["receipt_no"], "paid_at": o["paid_at"],
                 "payment_id": o["payment_id"], "country": o.get("country") or "IN",
+                "state_code": o.get("state_code"), "buyer_gstin": o.get("buyer_gstin"), "buyer_name": o.get("buyer_name"),
+                "credit_note_no": o.get("credit_note_no"), "refunded_at": o.get("refunded_at"),
+                "refund_minor": o.get("refund_minor"), "tax_label": o.get("tax_label"),
                 "display": {"amount": catalog.fmt_money(o["amount_minor"], o["currency"]),
                             "tax": catalog.fmt_money(o["tax_minor"], o["currency"]),
                             "net": catalog.fmt_money(o["amount_minor"] - o["tax_minor"], o["currency"]),
@@ -342,6 +399,10 @@ class PaymentStore:
 
 
 def receipt_html(o: Dict[str, Any], buyer_email: str) -> str:
+    """India: a GST Tax Invoice (Rule 46). Elsewhere: a receipt with the local tax note."""
+    if (o.get("country") or "IN") == "IN":
+        from billing import gst
+        return gst.invoice_html(o, buyer_email)
     import html
     seller = html.escape(os.environ.get("VOICEDUB_SELLER_NAME", "VideoDub"))
     gstin = html.escape(os.environ.get("VOICEDUB_SELLER_GSTIN", ""))
