@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { BRAND } from '@/lib/brand';
 import { useAuth } from '@/hooks/useAuth';
-import { getCatalog, getLanguages, COUNTRIES, type CatalogInfo, type LanguageInfo } from '@/lib/api';
+import { getCatalog, getLanguages, getPlaces, COUNTRIES, type CatalogInfo, type LanguageInfo, type PlacesInfo } from '@/lib/api';
 
 // Optional sample clips (set once a real before/after dub exists).
 const SAMPLE_BEFORE = process.env.NEXT_PUBLIC_SAMPLE_BEFORE_URL || '';
@@ -38,6 +38,14 @@ export default function PricingPage() {
     const [cat, setCat] = useState<CatalogInfo | null>(null);
     const [langs, setLangs] = useState<LanguageInfo[]>([]);
     const [err, setErr] = useState('');
+    const [places, setPlaces] = useState<PlacesInfo | null>(null);
+    useEffect(() => {
+        let live = true;
+        const load = () => getPlaces().then((p) => { if (live) setPlaces(p); }).catch(() => {});
+        load();
+        const t = setInterval(load, 15000);     // live count while the page is open
+        return () => { live = false; clearInterval(t); };
+    }, []);
 
     useEffect(() => { getLanguages().then((r) => setLangs(r.languages)).catch(() => {}); }, []);
     useEffect(() => {
@@ -82,6 +90,21 @@ export default function PricingPage() {
                     <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200">
                         Not on sale in this country yet. We sell in: {cat.currencies.join(', ') || 'no currency yet'}.
                     </p>
+                )}
+                {places && places.max > 0 && places.left !== null && (
+                    <div data-testid="places" className={`rounded-lg border p-3 text-sm ${places.left === 0 ? 'border-amber-500/40 bg-amber-500/10 text-amber-200' : 'border-primary/40 bg-primary/10'}`}>
+                        {places.left === 0 ? (
+                            <p><strong>All {places.max} launch places are taken.</strong> Sign in to join the waitlist; we&apos;ll let you in as soon as a place opens.</p>
+                        ) : (
+                            <>
+                                <p><strong>Launch: only {places.max} places.</strong> {places.left} of {places.max} left · updates live</p>
+                                <div className="mt-2 h-1.5 rounded bg-border overflow-hidden" aria-hidden>
+                                    <div className="h-full bg-primary" style={{ width: `${Math.round((places.taken / places.max) * 100)}%` }} />
+                                </div>
+                                <p className="text-xs text-text-muted mt-1">A place is yours once you sign in; it stays yours.</p>
+                            </>
+                        )}
+                    </div>
                 )}
                 {cat?.on_sale && (
                     <>

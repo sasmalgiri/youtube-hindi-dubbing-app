@@ -879,6 +879,15 @@ def _buyer_country(request: Request, override: Optional[str] = None) -> str:
     return "IN"
 
 
+@app.get("/api/places")
+def get_places():
+    """Public: launch places (VOICEDUB_MAX_ACCOUNTS). Counts only, never who."""
+    cap = _accounts_mod.max_accounts()
+    taken = _accounts.account_count()
+    return {"max": cap, "taken": min(taken, cap) if cap else taken,
+            "left": max(0, cap - taken) if cap else None}
+
+
 @app.get("/api/catalog")
 def get_catalog(request: Request, country: Optional[str] = None):
     """Packs priced for the buyer's country (currency + tax rule). Seconds are

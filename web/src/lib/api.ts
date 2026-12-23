@@ -1186,6 +1186,8 @@ export interface OrderInfo {
     id: string; pack_id: string; credit_type: string; seconds: number; amount_minor: number; status: string;
     receipt_no: string | null; paid_at: number | null; display: { amount: string; tax: string; net: string; time: string };
 }
+export interface PlacesInfo { max: number; taken: number; left: number | null }
+export const getPlaces = () => authFetch<PlacesInfo>('/api/places');
 export const getCatalog = (country?: string) =>
     authFetch<CatalogInfo>(country ? `/api/catalog?country=${encodeURIComponent(country)}` : '/api/catalog');
 export const startCheckout = (pack_id: string) => authFetch<CheckoutOrder>('/api/checkout', { method: 'POST', body: JSON.stringify({ pack_id }) });

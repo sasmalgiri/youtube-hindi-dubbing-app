@@ -48,3 +48,14 @@ def test_raising_the_cap_lets_people_in(store, monkeypatch):
         store._upsert_user("b@x.com")
     monkeypatch.setenv("VOICEDUB_MAX_ACCOUNTS", "2")
     assert store._upsert_user("b@x.com").email == "b@x.com"
+
+
+def test_public_places_counts_only(monkeypatch):
+    from fastapi.testclient import TestClient
+    import app as app_mod
+    monkeypatch.setenv("VOICEDUB_MAX_ACCOUNTS", "50")
+    monkeypatch.setattr(app_mod._accounts, "account_count", lambda: 12)
+    r = TestClient(app_mod.app).get("/api/places").json()
+    assert r == {"max": 50, "taken": 12, "left": 38}
+    monkeypatch.setattr(app_mod._accounts, "account_count", lambda: 60)
+    assert TestClient(app_mod.app).get("/api/places").json()["left"] == 0
