@@ -191,7 +191,7 @@ def api(tmp_path, monkeypatch, outbox):
 def _client_signed_in(app_module, outbox, email):
     from fastapi.testclient import TestClient
     c = TestClient(app_module.app, base_url="https://testserver")
-    assert c.post("/api/auth/email/start", json={"email": email}).status_code == 200
+    assert c.post("/api/auth/email/start", json={"email": email, "consent": True}).status_code == 200
     r = c.post("/api/auth/email/verify", json={"email": email, "code": outbox[-1][1]})
     assert r.status_code == 200, r.text
     return c, r.json()["user"]["id"]
@@ -246,7 +246,7 @@ def test_sign_out_everywhere_ends_every_session(api, outbox):
     from fastapi.testclient import TestClient
     c2 = TestClient(app_module.app, base_url="https://testserver")
     app_module._accounts._conn.execute("UPDATE email_codes SET created_at = created_at - 120")
-    c2.post("/api/auth/email/start", json={"email": "m@example.com"})
+    c2.post("/api/auth/email/start", json={"email": "m@example.com", "consent": True})
     c2.post("/api/auth/email/verify", json={"email": "m@example.com", "code": outbox[-1][1]})
     assert len(c1.get("/api/auth/sessions").json()["sessions"]) == 2
     assert c1.post("/api/auth/sessions/revoke-all").json() == {"revoked": 2}
@@ -256,7 +256,7 @@ def test_sign_out_everywhere_ends_every_session(api, outbox):
 
 def test_session_cookie_is_httponly_and_secure_in_hosted(api, outbox):
     app_module, c, *_ = api
-    c.post("/api/auth/email/start", json={"email": "c@example.com"})
+    c.post("/api/auth/email/start", json={"email": "c@example.com", "consent": True})
     r = c.post("/api/auth/email/verify", json={"email": "c@example.com", "code": outbox[-1][1]})
     cookie = r.headers["set-cookie"].lower()
     assert "httponly" in cookie and "secure" in cookie and "samesite=lax" in cookie

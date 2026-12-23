@@ -72,6 +72,14 @@ CREATE TABLE IF NOT EXISTS email_codes (
     used_at     INTEGER
 );
 CREATE INDEX IF NOT EXISTS email_codes_email ON email_codes(email, created_at);
+CREATE TABLE IF NOT EXISTS consents (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     TEXT NOT NULL,
+    notice      TEXT NOT NULL,
+    method      TEXT NOT NULL,
+    at          INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS consents_user ON consents(user_id);
 CREATE TABLE IF NOT EXISTS waitlist (
     email       TEXT PRIMARY KEY,
     created_at  INTEGER NOT NULL
@@ -189,6 +197,17 @@ class AccountStore:
 
     def close(self) -> None:
         self._conn.close()
+
+    # DPDP consent record: which notice version the person agreed to, how and when
+    def record_consent(self, user_id: str, notice: str, method: str) -> None:
+        r = self._conn.execute("SELECT notice FROM consents WHERE user_id=? ORDER BY id DESC LIMIT 1", (user_id,)).fetchone()
+        if r is None or r[0] != notice:
+            self._conn.execute("INSERT INTO consents(user_id, notice, method, at) VALUES (?,?,?,?)",
+                               (user_id, notice, method, self._now()))
+
+    def consents(self, user_id: str) -> List[Dict]:
+        return [{"notice": r[0], "method": r[1], "at": r[2]} for r in
+                self._conn.execute("SELECT notice, method, at FROM consents WHERE user_id=? ORDER BY id", (user_id,)).fetchall()]
 
     # sign-up cap and waitlist
     def account_count(self) -> int:

@@ -36,9 +36,9 @@ def test_cf_header_only_when_trusted(monkeypatch):
 def test_hosted_email_codes_are_limited_per_client(env):
     from fastapi.testclient import TestClient
     c = TestClient(env["app"].app, base_url="https://testserver")
-    codes = [c.post("/api/auth/email/start", json={"email": f"u{i}@example.com"}).status_code for i in range(7)]
+    codes = [c.post("/api/auth/email/start", json={"email": f"u{i}@example.com", "consent": True}).status_code for i in range(7)]
     assert codes[:5] == [200] * 5 and codes[5] == 429
-    r = c.post("/api/auth/email/start", json={"email": "z@example.com"})
+    r = c.post("/api/auth/email/start", json={"email": "z@example.com", "consent": True})
     assert r.status_code == 429 and int(r.headers["Retry-After"]) >= 1
 
 

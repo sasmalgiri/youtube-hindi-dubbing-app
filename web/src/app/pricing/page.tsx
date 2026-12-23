@@ -172,7 +172,7 @@ export default function PricingPage() {
             </section>
 
             <footer className="text-xs text-text-muted border-t border-border pt-4 flex gap-4">
-                <Link href="/legal">Terms Â· Refunds Â· Privacy</Link>
+                <Link href="/legal">Terms · Refunds · Privacy</Link> · <Link href="/contact">Contact</Link>
             </footer>
         </main>
     );

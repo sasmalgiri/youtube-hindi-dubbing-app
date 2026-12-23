@@ -114,7 +114,7 @@ def env(tmp_path, monkeypatch):
     def client(email):
         c = TestClient(app_module.app, base_url="https://testserver")
         acc._conn.execute("UPDATE email_codes SET created_at = created_at - 120")
-        c.post("/api/auth/email/start", json={"email": email})
+        c.post("/api/auth/email/start", json={"email": email, "consent": True})
         uid = c.post("/api/auth/email/verify", json={"email": email, "code": outbox[-1][1]}).json()["user"]["id"]
         return c, uid
 

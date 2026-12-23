@@ -215,6 +215,12 @@ export default function AccountPage() {
                 </div>
             </section>
 
+            <section className="glass-card p-4 space-y-2" data-testid="my-data">
+                <h2 className="text-sm font-semibold text-text-primary">Your data</h2>
+                <p className="text-xs text-text-muted">Download a copy of the personal data we hold about you (account, consent record, sign-ins, orders, prepaid time, jobs). To correct something, or for any privacy question, email the grievance officer listed on the <Link href="/legal#privacy" className="underline">privacy notice</Link>.</p>
+                <a href="/api/account/my-data" className="btn-secondary inline-block text-xs px-3 py-1.5">Download my data</a>
+            </section>
+
             <section className="glass-card p-4 border border-red-500/20" data-testid="delete-account">
                 <h2 className="text-sm font-semibold text-red-300 mb-2">Delete account</h2>
                 {!plan ? (

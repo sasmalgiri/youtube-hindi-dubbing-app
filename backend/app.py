@@ -723,6 +723,7 @@ def _auth_error(e: "_accounts_mod.AuthError"):
 
 class EmailStart(BaseModel):
     email: str
+    consent: bool = False
 
 
 class EmailVerify(BaseModel):
@@ -732,6 +733,17 @@ class EmailVerify(BaseModel):
 
 class GoogleCredential(BaseModel):
     credential: str
+    consent: bool = False
+
+
+# DPDP Act 2023 s.6: consent must be a clear affirmative act on an itemised notice.
+# Bump when the privacy notice changes in substance; the version agreed to is recorded.
+PRIVACY_NOTICE_VERSION = "2026-12-23"
+
+
+def _require_consent(consent: bool) -> None:
+    if _features.profile() == "hosted" and not consent:
+        raise HTTPException(status_code=400, detail="Please read the privacy notice and tick the box to agree before signing in.")
 
 
 @app.get("/api/auth/config")
@@ -748,6 +760,7 @@ def auth_config():
 
 @app.post("/api/auth/email/start")
 def auth_email_start(body: EmailStart):
+    _require_consent(body.consent)
     try:
         _accounts.start_email(body.email)
     except _accounts_mod.AuthError as e:
@@ -763,6 +776,8 @@ def auth_email_verify(body: EmailVerify, request: Request):
     except _accounts_mod.AuthError as e:
         _auth_error(e)
     sess = _accounts.session(token)
+    if _features.profile() == "hosted":      # the code was only sent after the box was ticked
+        _accounts.record_consent(sess.user.id, PRIVACY_NOTICE_VERSION, "email")
     resp = JSONResponse({"user": {"id": sess.user.id, "email": sess.user.email, "name": sess.user.name}})
     _set_session_cookie(resp, token)
     return resp
@@ -771,12 +786,15 @@ def auth_email_verify(body: EmailVerify, request: Request):
 @app.post("/api/auth/google")
 def auth_google(body: GoogleCredential, request: Request):
     from fastapi.responses import JSONResponse
+    _require_consent(body.consent)
     try:
         token = _accounts.verify_google(body.credential, (os.environ.get("GOOGLE_OAUTH_CLIENT_ID") or "").strip(),
                                         request.headers.get("user-agent", ""))
     except _accounts_mod.AuthError as e:
         _auth_error(e)
     sess = _accounts.session(token)
+    if _features.profile() == "hosted":
+        _accounts.record_consent(sess.user.id, PRIVACY_NOTICE_VERSION, "google")
     resp = JSONResponse({"user": {"id": sess.user.id, "email": sess.user.email, "name": sess.user.name}})
     _set_session_cookie(resp, token)
     return resp
@@ -990,6 +1008,36 @@ async def razorpay_webhook(request: Request):
 @app.get("/api/account/orders")
 def account_orders(request: Request):
     return _payments_store().orders(_signed_in(request).user.id)
+
+
+@app.get("/api/account/my-data")
+def account_my_data(request: Request):
+    """DPDP Act s.11: a summary of the personal data we hold about the signed-in person, as a download."""
+    from fastapi.responses import JSONResponse
+    sess = _signed_in(request)
+    uid = sess.user.id
+    led = _ledger()
+    try:
+        ledger_rows = [{"kind": e.kind, "credit_type": e.credit_type, "seconds": e.seconds, "note": e.note,
+                        "at": getattr(e, "created_at", None)} for e in led.entries(uid)]
+    finally:
+        led.close()
+    jobs = [{"id": j.id, "state": j.state, "title": j.video_title, "language": j.target_language,
+             "created_at": j.created_at, "files_deleted_at": getattr(j, "files_deleted_at", None)}
+            for j in JOBS.values() if getattr(j, "owner_id", None) == uid]
+    data = {
+        "exported_at": int(time.time()),
+        "account": {"id": uid, "email": sess.user.email, "name": sess.user.name, "created_at": sess.user.created_at,
+                    "billing_country": _accounts.billing_country(uid)},
+        "consents": _accounts.consents(uid),
+        "sessions": _accounts.sessions(uid),
+        "orders": _payments_store().orders(uid),
+        "prepaid_time_ledger": ledger_rows,
+        "jobs": jobs,
+        "processors": ["Groq (speech-to-text)", "OpenAI (translation)", "Sarvam AI (voice)", "Razorpay (payments)",
+                       "Bluehost (email)", "Cloudflare (network)"],
+    }
+    return JSONResponse(data, headers={"Content-Disposition": 'attachment; filename="videodub-my-data.json"'})
 
 
 @app.get("/api/account/receipts/{order_id}")

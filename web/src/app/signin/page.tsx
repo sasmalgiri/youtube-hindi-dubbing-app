@@ -28,6 +28,8 @@ export default function SignInPage() {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [info, setInfo] = useState<string | null>(null);
+    const [agreed, setAgreed] = useState(false);
+    const agreedRef = useRef(false);     // read by the Google callback, which is set up once
     const googleRef = useRef<HTMLDivElement>(null);
 
     const done = async () => {
@@ -45,7 +47,8 @@ export default function SignInPage() {
                 client_id: cid,
                 callback: async (r) => {
                     setBusy(true); setError(null);
-                    try { await googleSignIn(r.credential); await done(); }
+                    if (config?.required && !agreedRef.current) { setError('Please tick the box to agree to the privacy notice and terms first.'); return; }
+                    try { await googleSignIn(r.credential, agreedRef.current); await done(); }
                     catch (e) { setError(e instanceof Error ? e.message : 'Google sign-in failed'); }
                     finally { setBusy(false); }
                 },
@@ -65,7 +68,7 @@ export default function SignInPage() {
         e.preventDefault();
         setBusy(true); setError(null); setInfo(null);
         try {
-            await emailStart(email);
+            await emailStart(email, agreed);
             setStage('code');
             setInfo(config?.email_is_local_log
                 ? 'Desktop mode: the code is printed in the backend window/log (no email is sent).'
@@ -101,6 +104,19 @@ export default function SignInPage() {
                 </p>
             </div>
 
+            {config?.required && (
+                <label className="glass-card p-4 flex gap-3 items-start text-xs cursor-pointer" data-testid="consent">
+                    <input type="checkbox" className="mt-0.5" checked={agreed}
+                        onChange={(e) => { setAgreed(e.target.checked); agreedRef.current = e.target.checked; }} />
+                    <span>
+                        I am 18 or older and I agree to the <Link href="/legal#terms" target="_blank" className="underline">Terms</Link> and
+                        the <Link href="/legal#privacy" target="_blank" className="underline">Privacy notice</Link>. I consent to VideoDub
+                        processing my email, uploads and payment records to make my dubs, including sending my video&apos;s audio and text to
+                        Groq, OpenAI and Sarvam AI, some of them outside India. I can withdraw consent at any time by deleting my account.
+                    </span>
+                </label>
+            )}
+
             {config?.google_client_id && (
                 <div className="glass-card p-4 flex justify-center">
                     <div ref={googleRef} aria-label="Continue with Google" />
@@ -114,7 +130,7 @@ export default function SignInPage() {
                             <label htmlFor="email" className="block text-xs font-medium text-text-muted">Email</label>
                             <input id="email" type="email" required autoComplete="email" value={email}
                                 onChange={(e) => setEmail(e.target.value)} className="input-field w-full px-3 py-2 text-sm" />
-                            <button type="submit" disabled={busy || !email} className="btn-primary w-full py-2.5 text-sm">
+                            <button type="submit" disabled={busy || !email || (!!config?.required && !agreed)} className="btn-primary w-full py-2.5 text-sm">
                                 {busy ? 'Sending…' : 'Email me a code'}
                             </button>
                         </form>

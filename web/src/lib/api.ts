@@ -1069,9 +1069,9 @@ async function authFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const getAuthConfig = () => authFetch<AuthConfig>('/api/auth/config');
 export const getMe = () => authFetch<{ user: AuthUser | null }>('/api/auth/me');
-export const emailStart = (email: string) => authFetch<{ sent: boolean }>('/api/auth/email/start', { method: 'POST', body: JSON.stringify({ email }) });
+export const emailStart = (email: string, consent = false) => authFetch<{ sent: boolean }>('/api/auth/email/start', { method: 'POST', body: JSON.stringify({ email, consent }) });
 export const emailVerify = (email: string, code: string) => authFetch<{ user: AuthUser }>('/api/auth/email/verify', { method: 'POST', body: JSON.stringify({ email, code }) });
-export const googleSignIn = (credential: string) => authFetch<{ user: AuthUser }>('/api/auth/google', { method: 'POST', body: JSON.stringify({ credential }) });
+export const googleSignIn = (credential: string, consent = false) => authFetch<{ user: AuthUser }>('/api/auth/google', { method: 'POST', body: JSON.stringify({ credential, consent }) });
 export const signOut = () => authFetch<{ signed_out: boolean }>('/api/auth/logout', { method: 'POST' });
 export const getSessions = () => authFetch<{ current: string; sessions: SessionInfo[] }>('/api/auth/sessions');
 export const revokeSession = (id: string) => authFetch<{ revoked: number }>(`/api/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
