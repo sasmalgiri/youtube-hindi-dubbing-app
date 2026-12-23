@@ -117,6 +117,18 @@ export default function AdminPage() {
                         )}
                     </Card>
 
+                    {data.accounts && (
+                        <Card title="Accounts and waitlist">
+                            <p>{data.accounts.count} account(s){data.accounts.max ? ` of ${data.accounts.max} places` : ' (no limit)'} · {data.accounts.waitlist.length} waiting</p>
+                            {data.accounts.waitlist.length > 0 && (
+                                <ul className="space-y-1 text-xs">{data.accounts.waitlist.map((w) => (
+                                    <li key={w.email}>{new Date(w.created_at * 1000).toLocaleString()} · {w.email}</li>
+                                ))}</ul>
+                            )}
+                            <p className="text-xs text-text-muted">To let more people in, raise VOICEDUB_MAX_ACCOUNTS in backend/.env and restart.</p>
+                        </Card>
+                    )}
+
                     <Card title="Alert history">
                         {data.recent_alerts.length === 0 ? <p>None yet</p> : (
                             <ul className="space-y-1 text-xs">{data.recent_alerts.map((a, i) => (

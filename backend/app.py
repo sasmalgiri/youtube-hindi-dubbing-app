@@ -7000,6 +7000,8 @@ def admin_overview(request: Request):
     _features_admin(request)
     out = _ops_check()
     out["recent_alerts"] = _alerts().recent(30)
+    out["accounts"] = {"count": _accounts.account_count(), "max": _accounts_mod.max_accounts(),
+                       "waitlist": _accounts.waitlist()}
     return out
 
 

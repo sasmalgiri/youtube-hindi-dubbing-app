@@ -72,12 +72,28 @@ CREATE TABLE IF NOT EXISTS email_codes (
     used_at     INTEGER
 );
 CREATE INDEX IF NOT EXISTS email_codes_email ON email_codes(email, created_at);
+CREATE TABLE IF NOT EXISTS waitlist (
+    email       TEXT PRIMARY KEY,
+    created_at  INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS profiles (
     user_id          TEXT PRIMARY KEY,
     billing_country  TEXT,
     updated_at       INTEGER NOT NULL
 );
 """
+
+
+FULL_MESSAGE = ("We're full for now. We've saved your email and will let you in as soon as a place opens.")
+
+
+def max_accounts() -> int:
+    """VOICEDUB_MAX_ACCOUNTS: how many live accounts may exist (0 or unset = no limit).
+    Existing accounts are never locked out; only new sign-ups wait."""
+    try:
+        return max(0, int(os.environ.get("VOICEDUB_MAX_ACCOUNTS", "0") or 0))
+    except ValueError:
+        return 0
 
 
 class AuthError(Exception):
@@ -174,6 +190,23 @@ class AccountStore:
     def close(self) -> None:
         self._conn.close()
 
+    # sign-up cap and waitlist
+    def account_count(self) -> int:
+        return self._conn.execute("SELECT COUNT(*) FROM users WHERE deleted_at IS NULL").fetchone()[0]
+
+    def _full_for(self, email: str) -> bool:
+        cap = max_accounts()
+        if not cap or self.user_by_email(email) is not None:
+            return False
+        return self.account_count() >= cap
+
+    def _to_waitlist(self, email: str) -> None:
+        self._conn.execute("INSERT OR IGNORE INTO waitlist(email, created_at) VALUES (?,?)", (email, self._now()))
+
+    def waitlist(self) -> List[Dict]:
+        return [{"email": r[0], "created_at": r[1]} for r in
+                self._conn.execute("SELECT email, created_at FROM waitlist ORDER BY created_at").fetchall()]
+
     # users
     def _user_row(self, row) -> Optional[User]:
         return User(id=row[0], email=row[1], name=row[3] or "", created_at=row[4]) if row else None
@@ -195,6 +228,8 @@ class AccountStore:
                     r = self._conn.execute("SELECT * FROM users WHERE google_sub=? AND deleted_at IS NULL", (google_sub,)).fetchone()
                 if r is None:
                     r = self._conn.execute("SELECT * FROM users WHERE email=? AND deleted_at IS NULL", (email,)).fetchone()
+                if r is None and self._full_for(email):
+                    raise AuthError(FULL_MESSAGE, 403)
                 if r is None:
                     uid = "u_" + secrets.token_hex(8)
                     self._conn.execute("INSERT INTO users(id, email, google_sub, name, created_at) VALUES (?,?,?,?,?)",
@@ -203,8 +238,10 @@ class AccountStore:
                 elif google_sub and not r[2]:
                     self._conn.execute("UPDATE users SET google_sub=? WHERE id=?", (google_sub, r[0]))
                 self._conn.execute("COMMIT")
-            except BaseException:
+            except BaseException as e:
                 self._conn.execute("ROLLBACK")
+                if isinstance(e, AuthError) and e.status == 403:
+                    self._to_waitlist(email)       # outside the rolled-back transaction
                 raise
         return self._user_row(r)
 
@@ -275,6 +312,9 @@ class AccountStore:
             raise AuthError("Too many codes for this address; try again in an hour", 429)
         if self._mailer is None:
             raise AuthError("Email sign-in is not configured on this server", 503)
+        if self._full_for(email):          # no code for a sign-up that cannot get in
+            self._to_waitlist(email)
+            raise AuthError(FULL_MESSAGE, 403)
         code = f"{secrets.randbelow(1_000_000):06d}"
         self._conn.execute("INSERT INTO email_codes(email, code_hash, created_at, expires_at) VALUES (?,?,?,?)",
                            (email, self._code_hash(email, code), now, now + CODE_TTL))

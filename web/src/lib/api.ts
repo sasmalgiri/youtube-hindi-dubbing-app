@@ -1216,6 +1216,7 @@ export interface AdminOverview {
     reconcile: Record<string, string[]>;
     alerts: AdminAlert[];
     recent_alerts: AdminAlert[];
+    accounts?: { count: number; max: number; waitlist: { email: string; created_at: number }[] };
 }
 export const getAdminOverview = (token: string) =>
     authFetch<AdminOverview>('/api/admin/overview', { headers: { 'x-admin-token': token } });
