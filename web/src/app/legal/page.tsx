@@ -8,10 +8,6 @@ const ADDRESS = 'Khatian No 4176, Tarapada Maji Barir, Opposite Bari, Bistu Bati
 const GSTIN = '19AAICE8830D1ZJ';
 const EMAIL = 'contact@ecosanskritiinnovations.co.in';
 
-function Todo({ children }: { children: React.ReactNode }) {
-    return <mark className="bg-amber-500/20 text-amber-200 px-1 rounded">[OWNER: {children}]</mark>;
-}
-
 function H({ id, children }: { id?: string; children: React.ReactNode }) {
     return <h2 id={id} className="text-lg font-semibold text-text-primary pt-2">{children}</h2>;
 }
@@ -165,9 +161,9 @@ export default function LegalPage() {
             <H id="grievance">5. Grievance officer and contact</H>
             <p>For complaints about the service, refunds, content, copyright or your personal data:</p>
             <ul className="list-none space-y-1">
-                <li><strong>Grievance officer:</strong> <Todo>full name</Todo>, {COMPANY}</li>
+                <li><strong>Grievance officer:</strong> Shirshendu Sasmal, Director, {COMPANY}</li>
                 <li><strong>Email:</strong> {EMAIL}</li>
-                <li><strong>Phone:</strong> <Todo>phone number</Todo> (Monday to Saturday, 10:00 to 18:00 IST)</li>
+                <li><strong>Phone:</strong> +91 99602 70472 (Monday to Saturday, 10:00 to 18:00 IST)</li>
                 <li><strong>Address:</strong> {ADDRESS}</li>
             </ul>
             <p>We acknowledge every complaint within 48 hours and resolve it within one month.</p>

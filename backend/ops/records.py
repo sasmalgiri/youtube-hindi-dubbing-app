@@ -7,7 +7,8 @@
 export   writes DEST/<YYYY-MM>/videodub_records_<YYYY-MM>.vdrec: one encrypted zip with
          consistent copies of payments.db, ledger.db, accounts.db and submission.db,
          invoices.csv (every paid, refunded or disputed order to date, with the buyer's
-         email) and receipts/<receipt no>.html. Rewritten nightly, so the newest file of
+         email), receipts/<receipt no>.html and .pdf, and invoice_register.pdf (PDFs are
+         printed with the Edge or Chrome already on Windows). Rewritten nightly, so the newest file of
          each month holds everything up to that month's end.
 decrypt  turns a .vdrec back into its folder (needs the same password).
 prune    deletes month folders whose financial year (April to March) ended more than
@@ -106,7 +107,49 @@ def _invoices(state: Path) -> tuple[str, dict]:
     return out.getvalue(), receipts
 
 
-def export(state: Path, dest: Path, password: str, now: Optional[float] = None) -> Path:
+_BROWSERS = (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+             r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+             r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+
+
+def _browser() -> Optional[str]:
+    return os.environ.get("VOICEDUB_PDF_BROWSER") or next((b for b in _BROWSERS if Path(b).exists()), None)
+
+
+def html_to_pdf(html: str, out: Path, work: Path) -> bool:
+    """Print HTML to PDF with headless Edge/Chrome (already on Windows). False if no browser or it fails."""
+    import subprocess
+    b = _browser()
+    if not b:
+        return False
+    src = work / (out.stem + ".html")
+    src.write_text(html, encoding="utf-8")
+    try:
+        subprocess.run([b, "--headless=new", "--disable-gpu", "--no-pdf-header-footer", f"--user-data-dir={work / 'profile'}",
+                        f"--print-to-pdf={out}", src.resolve().as_uri()],
+                       capture_output=True, timeout=90, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return out.exists() and out.stat().st_size > 0
+
+
+def _register_html(csv_text: str, upto: str) -> str:
+    import html as h
+    rows = list(csv.reader(io.StringIO(csv_text)))
+    head, body = rows[0], rows[1:]
+    seller = h.escape(os.environ.get("VOICEDUB_SELLER_NAME", "VideoDub"))
+    gstin = h.escape(os.environ.get("VOICEDUB_SELLER_GSTIN", ""))
+    total = sum(float(r[6]) for r in body if r[3] != "refunded") if body else 0.0
+    tax = sum(float(r[7]) for r in body if r[3] != "refunded") if body else 0.0
+    tr = "".join("<tr>" + "".join(f"<td>{h.escape(c)}</td>" for c in r) + "</tr>" for r in body)
+    return (f"<!doctype html><meta charset='utf-8'><style>body{{font:11px Arial;margin:24px}}table{{border-collapse:collapse;width:100%}}"
+            f"td,th{{border:1px solid #999;padding:3px 5px;text-align:left}}th{{background:#eee}}</style>"
+            f"<h2>Invoice register</h2><p>{seller} · GSTIN {gstin}<br>All invoices up to {h.escape(upto)} · {len(body)} invoice(s) · "
+            f"total {total:.2f} incl. tax {tax:.2f} (refunded orders excluded)</p>"
+            f"<table><tr>{''.join(f'<th>{h.escape(c)}</th>' for c in head)}</tr>{tr}</table>")
+
+
+def export(state: Path, dest: Path, password: str, now: Optional[float] = None, pdf: bool = True) -> Path:
     if not password or len(password) < 12:
         raise SystemExit("VOICEDUB_RECORDS_PASSWORD is missing or shorter than 12 characters")
     now = now or time.time()
@@ -119,8 +162,22 @@ def export(state: Path, dest: Path, password: str, now: Optional[float] = None) 
                 z.write(Path(tmp) / name, name)
         csv_text, receipts = _invoices(state)
         z.writestr("invoices.csv", csv_text)
+        upto = time.strftime('%d %b %Y', time.gmtime(now + IST))
         for no, html in receipts.items():
             z.writestr(f"receipts/{no.replace('/', '-')}.html", html)
+        if pdf:
+            work = Path(tmp) / "pdf"
+            work.mkdir()
+            made = 0
+            for no, html in receipts.items():
+                f = work / f"{no.replace('/', '-')}.pdf"
+                if html_to_pdf(html, f, work):
+                    z.write(f, f"receipts/{f.name}"); made += 1
+            reg = work / "invoice_register.pdf"
+            if html_to_pdf(_register_html(csv_text, upto), reg, work):
+                z.write(reg, "invoice_register.pdf"); made += 1
+            if not made and receipts:
+                print("records: PDFs skipped (no Edge/Chrome found or printing failed); HTML and CSV are included", flush=True)
         z.writestr("README.txt", f"VideoDub financial records up to {time.strftime('%d %b %Y', time.gmtime(now + IST))}.\n"
                                   f"Keep until 31 March of the financial year's end + {KEEP_YEARS} years.\n")
     folder = dest / month
