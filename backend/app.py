@@ -783,6 +783,33 @@ def auth_email_verify(body: EmailVerify, request: Request):
     return resp
 
 
+class ReviewerLogin(BaseModel):
+    email: str
+    password: str
+    consent: bool = False
+
+
+@app.get("/api/auth/reviewer")
+def auth_reviewer_enabled():
+    return {"enabled": bool(_accounts_mod.reviewer_email())}
+
+
+@app.post("/api/auth/reviewer")
+def auth_reviewer(body: ReviewerLogin, request: Request):
+    from fastapi.responses import JSONResponse
+    _require_consent(body.consent)
+    try:
+        token = _accounts.verify_reviewer(body.email, body.password, request.headers.get("user-agent", ""))
+    except _accounts_mod.AuthError as e:
+        _auth_error(e)
+    sess = _accounts.session(token)
+    if _features.profile() == "hosted":
+        _accounts.record_consent(sess.user.id, PRIVACY_NOTICE_VERSION, "reviewer")
+    resp = JSONResponse({"user": {"id": sess.user.id, "email": sess.user.email, "name": sess.user.name}})
+    _set_session_cookie(resp, token)
+    return resp
+
+
 @app.post("/api/auth/google")
 def auth_google(body: GoogleCredential, request: Request):
     from fastapi.responses import JSONResponse

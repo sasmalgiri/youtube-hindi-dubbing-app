@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { emailStart, emailVerify, googleSignIn } from '@/lib/api';
+import { emailStart, emailVerify, googleSignIn, reviewerEnabled, reviewerSignIn } from '@/lib/api';
 import { refreshAuth, useAuth } from '@/hooks/useAuth';
 
 declare global {
@@ -31,6 +31,18 @@ export default function SignInPage() {
     const [agreed, setAgreed] = useState(false);
     const agreedRef = useRef(false);     // read by the Google callback, which is set up once
     const googleRef = useRef<HTMLDivElement>(null);
+    const [revOn, setRevOn] = useState(false);
+    const [revOpen, setRevOpen] = useState(false);
+    const [revEmail, setRevEmail] = useState('');
+    const [revPw, setRevPw] = useState('');
+    useEffect(() => { reviewerEnabled().then((r) => setRevOn(!!r.enabled)).catch(() => {}); }, []);
+    const reviewerLogin = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setBusy(true); setError(null);
+        try { await reviewerSignIn(revEmail, revPw, agreed); await done(); }
+        catch (err) { setError(err instanceof Error ? err.message : 'Sign-in failed'); }
+        finally { setBusy(false); }
+    };
 
     const done = async () => {
         await refreshAuth();
@@ -151,6 +163,29 @@ export default function SignInPage() {
             ) : loaded && !config?.google_client_id ? (
                 <p className="text-sm text-text-muted">Sign-in is not configured on this server.</p>
             ) : null}
+
+            {revOn && (
+                <div className="glass-card p-4 space-y-3" data-testid="reviewer">
+                    {!revOpen ? (
+                        <button type="button" onClick={() => setRevOpen(true)} className="w-full text-xs text-text-muted hover:text-text-primary">
+                            Payment-provider reviewer? Sign in with email and password
+                        </button>
+                    ) : (
+                        <form onSubmit={reviewerLogin} className="space-y-3">
+                            <p className="text-xs text-text-muted">For the payment provider&apos;s website review only. Customers sign in with an email code above.</p>
+                            <label htmlFor="rev-email" className="block text-xs font-medium text-text-muted">Reviewer email</label>
+                            <input id="rev-email" type="email" required autoComplete="username" value={revEmail}
+                                onChange={(e) => setRevEmail(e.target.value)} className="input-field w-full px-3 py-2 text-sm" />
+                            <label htmlFor="rev-pw" className="block text-xs font-medium text-text-muted">Password</label>
+                            <input id="rev-pw" type="password" required autoComplete="current-password" value={revPw}
+                                onChange={(e) => setRevPw(e.target.value)} className="input-field w-full px-3 py-2 text-sm" />
+                            <button type="submit" disabled={busy || !revEmail || !revPw || (!!config?.required && !agreed)} className="btn-primary w-full py-2.5 text-sm">
+                                {busy ? 'Signing in…' : 'Reviewer sign-in'}
+                            </button>
+                        </form>
+                    )}
+                </div>
+            )}
 
             {info && <p role="status" className="text-sm text-text-muted">{info}</p>}
             {error && <p role="alert" className="text-sm text-red-300">{error}</p>}

@@ -95,6 +95,17 @@ CREATE TABLE IF NOT EXISTS profiles (
 FULL_MESSAGE = ("We're full for now. We've saved your email and will let you in as soon as a place opens.")
 
 
+def reviewer_email() -> str:
+    """VOICEDUB_REVIEWER_EMAIL + VOICEDUB_REVIEWER_PASSWORD: a password sign-in for the
+    payment provider's website review. Off unless both are set; not counted in the cap."""
+    e = (os.environ.get("VOICEDUB_REVIEWER_EMAIL") or "").strip().lower()
+    return e if e and (os.environ.get("VOICEDUB_REVIEWER_PASSWORD") or "").strip() else ""
+
+
+def reviewer_password() -> str:
+    return (os.environ.get("VOICEDUB_REVIEWER_PASSWORD") or "").strip()
+
+
 def max_accounts() -> int:
     """VOICEDUB_MAX_ACCOUNTS: how many live accounts may exist (0 or unset = no limit).
     Existing accounts are never locked out; only new sign-ups wait."""
@@ -211,11 +222,13 @@ class AccountStore:
 
     # sign-up cap and waitlist
     def account_count(self) -> int:
-        return self._conn.execute("SELECT COUNT(*) FROM users WHERE deleted_at IS NULL").fetchone()[0]
+        rev = reviewer_email()
+        return self._conn.execute("SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND email<>?",
+                                  (rev or "",)).fetchone()[0]
 
     def _full_for(self, email: str) -> bool:
         cap = max_accounts()
-        if not cap or self.user_by_email(email) is not None:
+        if not cap or self.user_by_email(email) is not None or (reviewer_email() and email == reviewer_email()):
             return False
         return self.account_count() >= cap
 
@@ -361,6 +374,25 @@ class AccountStore:
                 raise bad
         user = self._upsert_user(email)
         return self.create_session(user, user_agent, "email")
+
+    # payment-provider reviewer (password, one fixed account, off unless configured)
+    def verify_reviewer(self, email: str, password: str, user_agent: str = "") -> str:
+        bad = AuthError("Wrong reviewer email or password.", 401)
+        rev_email, rev_pw = reviewer_email(), reviewer_password()
+        if not rev_email or not rev_pw:
+            raise AuthError("Reviewer sign-in is switched off.", 404)
+        now = self._now()
+        with self._lock:
+            self._rev_fails = [t for t in getattr(self, "_rev_fails", []) if t > now - 600]
+            if len(self._rev_fails) >= 10:
+                raise AuthError("Too many attempts. Try again in 10 minutes.", 429)
+            ok = (hmac.compare_digest(normalise_email(email or ""), rev_email)
+                  and hmac.compare_digest((password or "").encode(), rev_pw.encode()))
+            if not ok:
+                self._rev_fails.append(now)
+                raise bad
+        user = self._upsert_user(rev_email, "Payment reviewer")
+        return self.create_session(user, user_agent, "reviewer")
 
     # google
     def verify_google(self, credential: str, client_id: str, user_agent: str = "",
