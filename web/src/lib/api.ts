@@ -1252,10 +1252,12 @@ export interface AdminDashboard {
               daily: { day: string; revenue: number; provider_cost: number }[] };
     live: { running: { id: string; progress: number; step: string; started: number }[]; queued: number; watchdog_restarts: string[] };
     audit: { ts: number; action: string; target: string; reason: string }[];
+    prev: { revenue: number; provider_cost: number; hours: number } | null;
+    days: number;
 }
 export interface DashCustomer { id: string; email: string; joined: number; bought_sec: number; used_sec: number; last_activity: number; paying: boolean }
-export const getAdminDashboard = (token: string) =>
-    authFetch<AdminDashboard>('/api/admin/dashboard', { headers: { 'x-admin-token': token } });
+export const getAdminDashboard = (token: string, days = 30, auto = false) =>
+    authFetch<AdminDashboard>(`/api/admin/dashboard?days=${days}${auto ? '&auto=1' : ''}`, { headers: { 'x-admin-token': token } });
 export const revealCustomer = (token: string, id: string, reason: string) =>
     authFetch<{ email: string }>(`/api/admin/customers/${encodeURIComponent(id)}/reveal`, { method: 'POST', headers: { 'x-admin-token': token }, body: JSON.stringify({ reason }) });
 export const addProviderTopup = (token: string, provider: string, amount_inr: number, note = '') =>

@@ -7345,11 +7345,21 @@ def _client_ip(request: Request) -> str:
 
 
 @app.get("/api/admin/dashboard")
-def admin_dashboard(request: Request, days: int = 30):
+def admin_dashboard(request: Request, days: int = 30, auto: int = 0):
     _features_admin(request)
     days = max(1, min(int(days), 90))
-    _dashboard.audit(STATE_DIR, "view_dashboard", ip=_client_ip(request))
+    if not auto:                     # live refreshes are not separate visits
+        _dashboard.audit(STATE_DIR, "view_dashboard", ip=_client_ip(request))
     data = _dashboard.build(STATE_DIR, days=days, meter_summary=_metering.summary(days))
+    try:                             # previous period of the same length, for the up/down arrows
+        both = _dashboard.build(STATE_DIR, days=days * 2, meter_summary=_metering.summary(days * 2))
+        half = lambda rows, key: round(sum(float(r[key]) for r in rows[:days]), 2)
+        data["prev"] = {"revenue": half(both["margin"]["daily"], "revenue"),
+                        "provider_cost": half(both["margin"]["daily"], "provider_cost"),
+                        "hours": half(both["time_daily"], "hours")}
+    except Exception:
+        data["prev"] = None
+    data["days"] = days
     data["live"] = {"running": [{"id": j.id, "progress": round(j.overall_progress, 1), "step": j.current_step,
                                  "started": j.created_at} for j in list(JOBS.values()) if j.state == "running"],
                     "queued": sum(1 for j in list(JOBS.values()) if j.state == "queued")}

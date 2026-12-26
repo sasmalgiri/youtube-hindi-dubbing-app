@@ -58,10 +58,17 @@ def test_sink_dedupes_and_emails_only_when_configured(tmp_path, monkeypatch):
 
 
 def test_admin_overview_needs_token(env, monkeypatch):
+    monkeypatch.delenv("VOICEDUB_ADMIN_EMAILS", raising=False)
     c, _ = env["client"]("a@example.com")
     assert c.get("/api/admin/overview").status_code == 403
     monkeypatch.setenv("VOICEDUB_ADMIN_TOKEN", "t0k")
+    monkeypatch.setenv("VOICEDUB_ADMIN_EMAILS", "owner@example.com")      # token alone is not enough
+    assert c.get("/api/admin/overview", headers={"x-admin-token": "t0k"}).status_code == 403
+    monkeypatch.setenv("VOICEDUB_ADMIN_EMAILS", "a@example.com")
     r = c.get("/api/admin/overview", headers={"x-admin-token": "t0k"})
     assert r.status_code == 200
+    d = c.get("/api/admin/dashboard?days=7", headers={"x-admin-token": "t0k"})
+    assert d.status_code == 200 and {"revenue", "providers", "margin", "prev", "live"} <= set(d.json())
+    assert "a@example.com" not in d.text                               # masked
     body = r.json()
     assert {"snapshot", "reconcile", "alerts", "recent_alerts"} <= set(body)
