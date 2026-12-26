@@ -138,6 +138,13 @@ export default function LegalPage() {
             <p>Your files are processed and stored on our own server in India. Groq and OpenAI process data outside India, which the DPDP Act allows except
                 for countries the Government restricts. Each processor may use the data only to provide its service to us, under its contract with us.</p>
 
+            <p className="font-medium text-text-primary">Who at {COMPANY} can see it</p>
+            <p>Only the director, through a protected owner dashboard, for running the service: support, billing, refunds, fraud prevention and
+                capacity planning. The dashboard shows totals and masked email addresses; a full email is shown for one customer at a time only
+                with a recorded reason, and every such view is logged. It never shows your videos, transcripts or translations. Usage
+                records are reduced to daily totals after 90 days. We also record how much of each provider (Groq, OpenAI, Sarvam AI) a dub
+                used, without any of its content, to track our costs.</p>
+
             <p className="font-medium text-text-primary">Your rights</p>
             <ul className="list-disc ml-5 space-y-1">
                 <li><strong>Access:</strong> download a summary of your data from your Account page (&quot;Download my data&quot;), or ask us.</li>

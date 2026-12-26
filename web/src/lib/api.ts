@@ -1230,3 +1230,33 @@ export interface AdminOverview {
 }
 export const getAdminOverview = (token: string) =>
     authFetch<AdminOverview>('/api/admin/overview', { headers: { 'x-admin-token': token } });
+
+// ── Owner dashboard (hosted /admin) ──
+export interface DashRow { day: string; [k: string]: number | string }
+export interface AdminDashboard {
+    generated_at: number;
+    revenue: { today: number; '7d': number; '30d': number; gst_30d: number; refunds_30d: number; orders_30d: number };
+    customers: { accounts: number; paying_30d: number; signups_7d: number };
+    time: { sold_sec: number; free_sec: number; used_sec: number; refunded_sec: number; unused_sec: number };
+    time_where: Record<string, { name: string; hours: number }[]>;
+    time_daily: { day: string; hours: number }[];
+    top_customers: DashCustomer[];
+    customer_list: DashCustomer[];
+    jobs: { total_30d: number; done_30d: number; failed_30d: number; success_rate: number | null; avg_minutes: number | null;
+            fail_reasons: { reason: string; count: number }[]; hours_dubbed_30d: number };
+    providers: { daily: DashRow[]; by_stage: { provider: string; stage: string; unit: string; calls: number; qty: number; cost_inr: number }[];
+                 by_job: { job_id: string; cost_inr: number }[]; failed_calls: number;
+                 spent: { today: number; '7d': number; '30d': number };
+                 balances: Record<string, { topped_up_inr: number; used_inr: number; left_inr: number }>; estimate_note: string };
+    margin: { revenue_30d: number; provider_cost_30d: number; revenue_ex_gst_30d: number; cost_per_hour: number | null;
+              daily: { day: string; revenue: number; provider_cost: number }[] };
+    live: { running: { id: string; progress: number; step: string; started: number }[]; queued: number; watchdog_restarts: string[] };
+    audit: { ts: number; action: string; target: string; reason: string }[];
+}
+export interface DashCustomer { id: string; email: string; joined: number; bought_sec: number; used_sec: number; last_activity: number; paying: boolean }
+export const getAdminDashboard = (token: string) =>
+    authFetch<AdminDashboard>('/api/admin/dashboard', { headers: { 'x-admin-token': token } });
+export const revealCustomer = (token: string, id: string, reason: string) =>
+    authFetch<{ email: string }>(`/api/admin/customers/${encodeURIComponent(id)}/reveal`, { method: 'POST', headers: { 'x-admin-token': token }, body: JSON.stringify({ reason }) });
+export const addProviderTopup = (token: string, provider: string, amount_inr: number, note = '') =>
+    authFetch<{ ok: boolean }>('/api/admin/provider-topup', { method: 'POST', headers: { 'x-admin-token': token }, body: JSON.stringify({ provider, amount_inr, note }) });

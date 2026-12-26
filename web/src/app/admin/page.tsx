@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { getAdminOverview, type AdminOverview } from '@/lib/api';
+import Dashboard from './Dashboard';
 
 const KEY = 'voicedub_admin_token';
 
@@ -50,11 +51,11 @@ export default function AdminPage() {
     const problems = data ? Object.entries(data.reconcile).flatMap(([k, v]) => v.map((x) => `${k}: ${x}`)) : [];
 
     return (
-        <main className="max-w-5xl mx-auto px-4 py-8 space-y-6 text-sm text-text-secondary">
+        <main className="max-w-6xl mx-auto px-4 py-8 space-y-6 text-sm text-text-secondary">
             <div className="flex items-center justify-between">
                 <div>
                     <Link href="/" className="text-xs text-text-muted hover:text-text-primary">← Back</Link>
-                    <h1 className="text-2xl font-semibold text-text-primary">Service overview</h1>
+                    <h1 className="text-2xl font-semibold text-text-primary">Owner dashboard</h1>
                 </div>
                 {data && <button onClick={() => load(token)} className="text-xs px-3 py-1.5 rounded-lg border border-white/10 hover:bg-white/5">Refresh</button>}
             </div>
@@ -69,6 +70,9 @@ export default function AdminPage() {
                 </form>
             )}
             {err && <p role="alert" className="text-error">{err}</p>}
+
+            {data && <Dashboard token={token} />}
+            {data && <h2 className="text-lg font-semibold text-text-primary pt-4">System health</h2>}
 
             {data && s && (
                 <>

@@ -1,0 +1,16 @@
+{
+  "_note": "ESTIMATED list prices used by the admin dashboard (ops/metering.py). Check against real provider invoices monthly and edit here; no restart needed.",
+  "usd_inr": 85.0,
+  "groq": {
+    "transcription": {"whisper-large-v3-turbo": {"usd_per_hour": 0.04}, "whisper-large-v3": {"usd_per_hour": 0.111}, "default": {"usd_per_hour": 0.111}},
+    "llm": {"gpt-oss-120b": {"usd_in_per_m": 0.15, "usd_out_per_m": 0.75}, "llama-3.3-70b": {"usd_in_per_m": 0.59, "usd_out_per_m": 0.79}, "default": {"usd_in_per_m": 0.59, "usd_out_per_m": 0.79}}
+  },
+  "openai": {
+    "transcription": {"default": {"usd_per_hour": 0.36}},
+    "llm": {"gpt-4.1-mini": {"usd_in_per_m": 0.40, "usd_out_per_m": 1.60}, "gpt-4.1": {"usd_in_per_m": 2.0, "usd_out_per_m": 8.0}, "default": {"usd_in_per_m": 2.0, "usd_out_per_m": 8.0}}
+  },
+  "gemini": {"llm": {"default": {"usd_in_per_m": 0.10, "usd_out_per_m": 0.40}}},
+  "cerebras": {"llm": {"default": {"usd_in_per_m": 0.60, "usd_out_per_m": 1.20}}},
+  "sarvam": {"tts": {"bulbul": {"inr_per_10k_chars": 30}, "default": {"inr_per_10k_chars": 30}}},
+  "elevenlabs": {"tts": {"default": {"usd_per_m_chars": 150}}}
+}

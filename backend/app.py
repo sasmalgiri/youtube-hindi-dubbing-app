@@ -629,6 +629,11 @@ def _features_admin(request: Request) -> None:
     import hmac
     if not want or not hmac.compare_digest(want, got):
         raise HTTPException(status_code=403, detail="Admin token required")
+    allowed = [e.strip().lower() for e in (os.environ.get("VOICEDUB_ADMIN_EMAILS") or "").split(",") if e.strip()]
+    if allowed:
+        sess = _session_of(request)
+        if sess is None or sess.user.email.lower() not in allowed:
+            raise HTTPException(status_code=403, detail="Sign in with the owner account to open the dashboard")
 
 
 @app.get("/api/features")
@@ -7256,6 +7261,33 @@ def _refresh_ytdlp() -> None:
 
 # ── Owner admin + alerts (hosted: admin token; ops/health.py) ──────────────
 from ops import health as _health
+from ops import metering as _metering
+from ops import dashboard as _dashboard
+
+_metering.init(STATE_DIR / "usage.db")
+_metering.install()
+
+
+def _metered_runner(fn):
+    """Attribute provider usage to the job this thread runs (one pipeline at a time when hosted)."""
+    import functools
+
+    @functools.wraps(fn)
+    def run(job, *a, **kw):
+        _metering.set_job(getattr(job, "id", None))
+        try:
+            return fn(job, *a, **kw)
+        finally:
+            if _metering.current_job() == getattr(job, "id", None):
+                _metering.set_job(None)
+    return run
+
+
+_run_job = _metered_runner(_run_job)
+_run_job_with_srt = _metered_runner(_run_job_with_srt)
+_run_dialogue_revoice = _metered_runner(_run_dialogue_revoice)
+_run_resume = _metered_runner(_run_resume)
+_run_story_job = _metered_runner(_run_story_job)
 _alert_sink = None
 
 
@@ -7280,13 +7312,20 @@ def _ops_check() -> Dict[str, Any]:
         problems = reconcile.run(STATE_DIR, active_jobs=active)
     except Exception as e:
         problems = {"reconcile": [f"could not run: {e}"]}
-    return {"snapshot": snap, "reconcile": problems, "alerts": _health.alerts(snap, problems)}
+    alerts = _health.alerts(snap, problems)
+    try:
+        for msg in _metering.low_balance_alerts():
+            alerts.append({"key": "provider_credit", "level": "warning", "text": msg})
+    except Exception:
+        pass
+    return {"snapshot": snap, "reconcile": problems, "alerts": alerts}
 
 
 def _alert_loop(stop: threading.Event, every: float = 300.0):
     while not stop.wait(every):
         try:
             _alerts().emit(_ops_check()["alerts"])
+            _metering.prune()
         except Exception as e:
             print(f"[ALERT] check failed: {e}", flush=True)
 
@@ -7299,6 +7338,71 @@ def admin_overview(request: Request):
     out["accounts"] = {"count": _accounts.account_count(), "max": _accounts_mod.max_accounts(),
                        "waitlist": _accounts.waitlist()}
     return out
+
+
+def _client_ip(request: Request) -> str:
+    return (request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "") or "")[:64]
+
+
+@app.get("/api/admin/dashboard")
+def admin_dashboard(request: Request, days: int = 30):
+    _features_admin(request)
+    days = max(1, min(int(days), 90))
+    _dashboard.audit(STATE_DIR, "view_dashboard", ip=_client_ip(request))
+    data = _dashboard.build(STATE_DIR, days=days, meter_summary=_metering.summary(days))
+    data["live"] = {"running": [{"id": j.id, "progress": round(j.overall_progress, 1), "step": j.current_step,
+                                 "started": j.created_at} for j in list(JOBS.values()) if j.state == "running"],
+                    "queued": sum(1 for j in list(JOBS.values()) if j.state == "queued")}
+    try:
+        wd = (STATE_DIR / "logs" / "watchdog.log")
+        data["live"]["watchdog_restarts"] = [l.strip() for l in wd.read_text(encoding="utf-8").splitlines()[-5:]] if wd.exists() else []
+    except Exception:
+        data["live"]["watchdog_restarts"] = []
+    data["audit"] = _dashboard.audit_log(STATE_DIR, 20)
+    return data
+
+
+class RevealBody(BaseModel):
+    reason: str
+
+
+@app.post("/api/admin/customers/{user_id}/reveal")
+def admin_reveal(user_id: str, body: RevealBody, request: Request):
+    _features_admin(request)
+    reason = (body.reason or "").strip()
+    if len(reason) < 4:
+        raise HTTPException(status_code=400, detail="Give a reason (support, refund, billing, fraud check)")
+    email = _dashboard.reveal(STATE_DIR, user_id)
+    if email is None:
+        raise HTTPException(status_code=404, detail="No such customer")
+    _dashboard.audit(STATE_DIR, "reveal_email", target=user_id, reason=reason, ip=_client_ip(request))
+    return {"email": email}
+
+
+class TopupBody(BaseModel):
+    provider: str
+    amount_inr: float
+    note: str = ""
+
+
+@app.post("/api/admin/provider-topup")
+def admin_topup(body: TopupBody, request: Request):
+    _features_admin(request)
+    if body.provider not in ("groq", "openai", "sarvam", "gemini", "elevenlabs", "cerebras") or body.amount_inr <= 0:
+        raise HTTPException(status_code=400, detail="Unknown provider or amount")
+    _metering.add_topup(body.provider, body.amount_inr, body.note)
+    _dashboard.audit(STATE_DIR, "provider_topup", target=body.provider, reason=f"₹{body.amount_inr:.0f}", ip=_client_ip(request))
+    return {"ok": True}
+
+
+@app.get("/api/admin/totals.csv")
+def admin_totals_csv(request: Request):
+    from fastapi.responses import PlainTextResponse
+    _features_admin(request)
+    _dashboard.audit(STATE_DIR, "export_totals", ip=_client_ip(request))
+    data = _dashboard.build(STATE_DIR, days=90, meter_summary=_metering.summary(90))
+    return PlainTextResponse(_dashboard.totals_csv(data), media_type="text/csv",
+                             headers={"Content-Disposition": "attachment; filename=videodub-totals.csv"})
 
 
 @app.on_event("startup")
