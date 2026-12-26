@@ -15,7 +15,14 @@ $env:PYTHONIOENCODING   = 'utf-8'
 if (-not $env:VOICEDUB_STATE_DIR) { $env:VOICEDUB_STATE_DIR = Join-Path $root 'backend' }
 # Keys and secrets live in backend\.env (loaded by the backend), never in this file.
 
-$python = (Get-Command python).Source
+$sup = Join-Path $logs 'supervisor.log'
+# At logon PATH, OneDrive and the network can lag: wait up to 5 min for python, logging each try.
+$python = $null
+for ($i = 1; $i -le 30 -and -not $python; $i++) {
+    try { $python = (Get-Command python -ErrorAction Stop).Source }
+    catch { "[$(Get-Date -Format s)] waiting for python on PATH (try $i)" | Add-Content $sup; Start-Sleep -Seconds 10 }
+}
+if (-not $python) { "[$(Get-Date -Format s)] python not found; giving up (watchdog will retry)" | Add-Content $sup; exit 1 }
 function Start-Backend {
     Start-Process -FilePath $python -ArgumentList 'app.py' -WorkingDirectory (Join-Path $root 'backend') `
         -RedirectStandardOutput (Join-Path $logs 'backend.out.log') -RedirectStandardError (Join-Path $logs 'backend.err.log') `
@@ -30,6 +37,7 @@ function Start-Web {
 if (-not (Test-Path (Join-Path $root 'web\.next\BUILD_ID'))) {
     Push-Location (Join-Path $root 'web'); npx next build; Pop-Location
 }
+trap { "[$(Get-Date -Format s)] supervisor error: $_" | Add-Content $sup; exit 1 }
 $b = Start-Backend; $w = Start-Web
 "[$(Get-Date -Format s)] started backend pid $($b.Id), web pid $($w.Id)" | Add-Content (Join-Path $logs 'supervisor.log')
 while ($true) {
